@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>Corner 3D Taipei 101</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #fff; font-family: system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
+  #setup { position: fixed; inset: 0; overflow: auto; background: rgba(4,8,20,.94); display: flex; justify-content: center; padding: 20px 16px; box-sizing: border-box; }
+  #setup[hidden] { display: none; }
+  .box { max-width: 560px; width: 100%; display: flex; flex-direction: column; gap: 14px; font-size: 16px; line-height: 1.45; }
+  h1 { font-size: 22px; margin: 0; }
+  p { margin: 0; color: #b9c6d8; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { font: 600 16px system-ui, sans-serif; color: #fff; background: transparent; border: 1px solid #35e0ff; border-radius: 999px; padding: 10px 18px; min-height: 44px; }
+  button[aria-pressed="true"] { background: #35e0ff; color: #001018; }
+  #go { background: #e8b94a; border-color: #e8b94a; color: #1a0f00; }
+  label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=number] { font-size: 16px; width: 90px; padding: 8px; border-radius: 8px; border: 1px solid #456; background: #0b1428; color: #fff; }
+  svg { width: 100%; max-width: 360px; align-self: center; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 10px; text-align: center; font-size: 13px; color: rgba(200,230,255,.8); pointer-events: none; transition: opacity .8s; }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Taipei 101 with fireworks, drawn across two screens that form an outward corner"></canvas>
+<div id="hint"></div>
+<div id="setup">
+  <div class="box">
+    <h1>兩屏轉角 3D（南京效果）</h1>
+    <p>兩部設備背靠背，屏幕朝外，擺成一個向外的 90° 轉角。你站在轉角正前方看。兩部都打開這個連結，一部選「左屏」，一部選「右屏」。</p>
+    <svg viewBox="0 0 300 170" aria-label="Top view: two screens meet at a corner pointing at the viewer">
+      <line x1="150" y1="40" x2="60" y2="130" stroke="#35e0ff" stroke-width="6" stroke-linecap="round"/>
+      <line x1="150" y1="40" x2="240" y2="130" stroke="#e8b94a" stroke-width="6" stroke-linecap="round"/>
+      <text x="62" y="95" fill="#35e0ff" font-size="14">左屏</text>
+      <text x="208" y="95" fill="#e8b94a" font-size="14">右屏</text>
+      <circle cx="150" cy="10" r="0"/>
+      <text x="150" y="165" fill="#fff" font-size="13" text-anchor="middle">你（從這邊看）↑ 轉角對着你</text>
+      <path d="M150 150 L150 60" stroke="#fff" stroke-dasharray="4 4"/>
+    </svg>
+    <div class="row"><span>這部是：</span><button id="sideL" type="button" aria-pressed="false">左屏</button><button id="sideR" type="button" aria-pressed="false">右屏</button></div>
+    <label>屏幕發光部分的闊度（橫放，毫米）<input id="w" type="number" min="40" max="400" step="1"></label>
+    <p>用尺量屏幕亮的部分。Fold5 打開橫放約 148 毫米，一般手機橫放約 145–155 毫米。</p>
+    <label>屏幕底邊離枱面（毫米）<input id="b" type="number" min="0" max="200" step="1"></label>
+    <label>屏幕邊到轉角的距離（毫米）<input id="g" type="number" min="0" max="40" step="1"></label>
+    <p>兩部設備都要橫放、時間設為自動（動畫按時鐘同步）。開始後：拖動＝調整你的觀看位置（兩部要調成一樣），雙擊＝回到這個設定。</p>
+    <div class="row"><button id="go" type="button">開始</button></div>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
+<script>
+{
+// Two screens stand back to back and form an outward 90° corner whose edge points at the viewer, like the
+// Nanjing corner billboard. World units are mm: the corner edge is the line x = 0, z = 0; the table is y = 0;
+// the viewer stands on +z. Each device draws only its own face, with an off-axis projection from the shared eye.
+// Everything animates from the wall clock, so both devices show the same moment.
+const V = THREE.Vector3;
+const $ = id => document.getElementById(id);
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+
+// ---------- settings ----------
+const DEF = { side: '', w: 148, b: 10, g: 6, ex: 0, ey: 170, ez: 420 };
+let st = { ...DEF };
+try { Object.assign(st, JSON.parse(localStorage.getItem('corner101') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('corner101', JSON.stringify(st)); } catch (e) {} };
+
+// ---------- textures ----------
+function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t; }
+const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,255,255,.8)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+// sky all round: stars above, a city skyline on the horizon (seeded so both screens match)
+function seeded(s) { return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const skyTex = canvasTex(4096, 2048, (g, w, h) => {
+  const r = seeded(42);
+  const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#01020a'); sky.addColorStop(0.45, '#0b1030'); sky.addColorStop(0.53, '#2a1a48'); sky.addColorStop(0.56, '#05060c'); sky.addColorStop(1, '#020205');
+  g.fillStyle = sky; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(255,255,255,${r() * 0.85})`; g.fillRect(r() * w, r() * h * 0.5, 2, 2); }
+  for (let x = 0; x < w;) { const bw = 14 + r() * 40, bh = 20 + r() * 140; const base = h * 0.56;
+    g.fillStyle = '#07070f'; g.fillRect(x, base - bh, bw, bh);
+    for (let wy = base - bh + 5; wy < base - 4; wy += 8) for (let wx = x + 3; wx < x + bw - 4; wx += 7)
+      if (r() < 0.3) { g.fillStyle = r() < 0.7 ? 'rgba(255,210,120,.85)' : 'rgba(140,220,255,.8)'; g.fillRect(wx, wy, 3, 4); }
+    x += bw + 3; }
+});
+const dome = new THREE.Mesh(new THREE.SphereGeometry(3000, 64, 32), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, toneMapped: false }));
+scene.add(dome);
+
+// ---------- the plinth at the corner: half inside the "building", half sticking out toward you ----------
+const PL = 76, PH = 40, TZ = 24;                 // plinth size, height; tower stands TZ mm in front of the corner
+const plinth = new THREE.Mesh(new THREE.BoxGeometry(PL, PH, PL), new THREE.MeshStandardMaterial({ color: 0x0b1430, roughness: 0.45, metalness: 0.3, envMapIntensity: 0.5 }));
+plinth.rotation.y = Math.PI / 4; plinth.position.set(0, PH / 2, TZ); plinth.castShadow = plinth.receiveShadow = true; scene.add(plinth);
+const gold = new THREE.MeshStandardMaterial({ color: 0xd99a22, metalness: 1, roughness: 0.28, envMapIntensity: 0.7 });
+const trim = new THREE.Group(); trim.rotation.y = Math.PI / 4; trim.position.set(0, PH, TZ); scene.add(trim);
+[[0, PL / 2, PL + 2, 2], [0, -PL / 2, PL + 2, 2], [PL / 2, 0, 2, PL + 2], [-PL / 2, 0, 2, PL + 2]].forEach(([x, z, w, d]) => {
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(w, 2, d), gold); bar.position.set(x, 0, z); trim.add(bar); });
+[0.3, 0.7].forEach(f => { [[0, PL / 2 + 0.2, PL + 1, 1.2], [0, -PL / 2 - 0.2, PL + 1, 1.2], [PL / 2 + 0.2, 0, 1.2, PL + 1], [-PL / 2 - 0.2, 0, 1.2, PL + 1]].forEach(([x, z, w, d]) => {
+  const band = new THREE.Mesh(new THREE.BoxGeometry(w, 1, d), gold); band.position.set(x, -PH * f, z); trim.add(band); }); });
+const ring = new THREE.Mesh(new THREE.RingGeometry(16, 18, 64), new THREE.MeshBasicMaterial({ color: 0x35e0ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+ring.rotation.x = -Math.PI / 2; ring.position.set(0, PH + 0.3, TZ); scene.add(ring);
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0x9fbfff, 0x101020, 0.5));
+const key = new THREE.DirectionalLight(0xdfe8ff, 0.9); key.position.set(-150, 260, 260); key.target.position.set(0, 40, 0);
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0008;
+Object.assign(key.shadow.camera, { left: -150, right: 150, top: 200, bottom: -100, near: 10, far: 900 });
+scene.add(key, key.target);
+const flash = new THREE.PointLight(0xffffff, 0, 300, 2); scene.add(flash);
+
+// ---------- Taipei 101 ----------
+const spinner = new THREE.Group(); spinner.position.set(0, PH, TZ); scene.add(spinner);
+new THREE.GLTFLoader().load('../taipei101.glb', g => {
+  const m = g.scene;
+  m.traverse(o => { if (o.isMesh) { if (new THREE.Box3().setFromObject(o).max.y <= 0) o.visible = false; else o.castShadow = true; } });
+  const box = new THREE.Box3(); m.traverse(o => { if (o.isMesh && o.visible) box.expandByObject(o); });
+  const shaft = new THREE.Box3();                 // centre on the tower itself, not the low annex beside it
+  m.traverse(o => { if (o.isMesh && o.visible) { const bb = new THREE.Box3().setFromObject(o); if (bb.max.y > box.min.y + (box.max.y - box.min.y) * 0.5) shaft.union(bb); } });
+  const k = 102 / (box.max.y - box.min.y), c = shaft.getCenter(new V());
+  m.scale.setScalar(k); m.position.set(-c.x * k, -box.min.y * k, -c.z * k); spinner.add(m);
+});
+
+// ---------- fireworks, computed from the clock so both screens agree ----------
+const N = 4000, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+const pgeo = new THREE.BufferGeometry(); pgeo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pgeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+const sparks = new THREE.Points(pgeo, new THREE.PointsMaterial({ size: 4.2, map: dotTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+sparks.frustumCulled = false; scene.add(sparks);
+const PAL = [0xff3b3b, 0xffd23b, 0x3bff8a, 0x35e0ff, 0xc65bff, 0xff8a2b, 0xffffff, 0xff5fd2].map(c => new THREE.Color(c));
+const SLOT = 0.6, RISE = 1.0, KD = 1.1, GR = 30;
+function shell(i) {
+  const r = seeded(i * 7919 + 13); if (r() < 0.2) return null;
+  const a = r() * Math.PI * 2, d = 25 + r() * 40;                 // launch spot on and around the plinth, in front of the corner
+  return { t0: i * SLOT, x: Math.cos(a) * d, z: TZ + Math.abs(Math.sin(a)) * d * 0.8, h: 90 + r() * 70, n: 150 + (r() * 90 | 0), sp: 32 + r() * 16,
+    c1: PAL[r() * PAL.length | 0], c2: PAL[r() * PAL.length | 0], two: r() < 0.35, life: 1.6 + r() * 0.7, seed: i };
+}
+function fireworks(t) {
+  let k = 0, bright = 0, fpos = null, fcol = null;
+  const put = (x, y, z, c, f) => { if (k >= N) return; pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z; col[k * 3] = c.r * f; col[k * 3 + 1] = c.g * f; col[k * 3 + 2] = c.b * f; k++; };
+  for (let i = Math.floor((t - RISE - 3) / SLOT); i <= Math.floor(t / SLOT); i++) {
+    const s = shell(i); if (!s) continue;
+    const age = t - s.t0; if (age < 0) continue;
+    if (age < RISE) {                                            // rocket going up with a short trail
+      for (let j = 0; j < 6; j++) { const u = Math.max(0, age - j * 0.04) / RISE, y = PH + (s.h - PH) * (1 - (1 - u) * (1 - u));
+        put(s.x, y, s.z, PAL[1], 1 - j / 6); }
+      continue;
+    }
+    const b = age - RISE; if (b > s.life) continue;
+    const r = seeded(s.seed * 104729 + 1), e = (1 - Math.exp(-KD * b)) / KD;
+    const fade = Math.pow(1 - b / s.life, 2);
+    for (let j = 0; j < s.n; j++) {
+      const u = r() * 2 - 1, a = r() * Math.PI * 2, rr = Math.sqrt(1 - u * u), sp = s.sp * (0.85 + r() * 0.15);
+      const vx = rr * Math.cos(a) * sp, vy = u * sp, vz = rr * Math.sin(a) * sp + sp * 0.3;
+      const y = s.h + (vy + GR / KD) * e - GR * b / KD;
+      const tw = 0.75 + 0.25 * Math.sin(j * 12.9898 + t * 40);
+      put(s.x + vx * e, y, s.z + vz * e, (s.two && j % 2) ? s.c2 : s.c1, fade * tw);
+    }
+    const fl = 3.5 * Math.exp(-b * 5); if (fl > bright) { bright = fl; fpos = [s.x, s.h, s.z]; fcol = s.c1; }
+  }
+  for (let j = k; j < N; j++) { pos[j * 3 + 1] = -9999; col[j * 3] = col[j * 3 + 1] = col[j * 3 + 2] = 0; }
+  pgeo.attributes.position.needsUpdate = true; pgeo.attributes.color.needsUpdate = true;
+  flash.intensity = bright; if (fpos) { flash.position.set(...fpos); flash.color.copy(fcol); }
+}
+
+// ---------- this device's face of the corner ----------
+const cam = new THREE.PerspectiveCamera(); cam.matrixAutoUpdate = false;
+function aim(pa, pb, pc, pe) {
+  const vr = pb.clone().sub(pa).normalize(), vu = pc.clone().sub(pa).normalize(), vn = new V().crossVectors(vr, vu).normalize();
+  const va = pa.clone().sub(pe), vb = pb.clone().sub(pe), vc = pc.clone().sub(pe), d = -va.dot(vn), n = 2, f = 8000;
+  cam.projectionMatrix.makePerspective(vr.dot(va) * n / d, vr.dot(vb) * n / d, vu.dot(vc) * n / d, vu.dot(va) * n / d, n, f);
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  cam.matrix.makeBasis(vr, vu, vn).setPosition(pe); cam.matrixWorld.copy(cam.matrix); cam.matrixWorldInverse.copy(cam.matrix).invert();
+}
+let cw = 1, ch = 1;
+function resize() { cw = canvas.clientWidth; ch = canvas.clientHeight; renderer.setSize(cw, ch, false); }
+addEventListener('resize', resize); resize();
+function face() {
+  const W = st.w, H = st.w * ch / cw, s = Math.SQRT1_2;
+  const dir = st.side === 'R' ? new V(s, 0, -s) : new V(-s, 0, -s);          // along the screen, away from the corner
+  const near = dir.clone().multiplyScalar(st.g).setY(st.b), far = dir.clone().multiplyScalar(st.g + W).setY(st.b);
+  // lower-left, lower-right, upper-left as the viewer sees this screen
+  return st.side === 'R' ? [near, far, near.clone().setY(st.b + H)] : [far, near, far.clone().setY(st.b + H)];
+}
+
+let running = false, look = { x: 0, y: 0 };
+function frame() {
+  const t = Date.now() / 1000;
+  spinner.rotation.y = (t * 0.35) % (Math.PI * 2);
+  ring.material.opacity = 0.55 + 0.3 * Math.sin(t * 2.5);
+  fireworks(t);
+  if (running) {
+    const [pa, pb, pc] = face();
+    aim(pa, pb, pc, new V(st.ex + look.x, st.ey + look.y, st.ez));
+    renderer.render(scene, cam);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- setup screen ----------
+const setup = $('setup');
+function syncUI() { $('sideL').setAttribute('aria-pressed', st.side === 'L'); $('sideR').setAttribute('aria-pressed', st.side === 'R'); $('w').value = st.w; $('b').value = st.b; $('g').value = st.g; }
+syncUI();
+$('sideL').onclick = () => { st.side = 'L'; syncUI(); save(); };
+$('sideR').onclick = () => { st.side = 'R'; syncUI(); save(); };
+['w', 'b', 'g'].forEach(id => $(id).addEventListener('input', () => { const v = +$(id).value; if (v >= 0) { st[id] = v; save(); } }));
+let lock = null;
+$('go').onclick = async () => {
+  if (!st.side) { $('sideL').focus(); alertBox('請先選「左屏」或「右屏」'); return; }
+  setup.hidden = true; running = true;
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
+  try { await screen.orientation.lock('landscape'); } catch (e) {}
+  try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  hint('拖動調整觀看位置（兩部要一樣）· 雙擊回到設定');
+};
+function alertBox(t) { const p = document.createElement('p'); p.textContent = t; p.style.color = '#ffb0b0'; $('go').parentNode.after(p); setTimeout(() => p.remove(), 3000); }
+function hint(t) { const h = $('hint'); h.textContent = t; h.style.opacity = 1; clearTimeout(hint.t); hint.t = setTimeout(() => { h.style.opacity = 0; }, 5000); }
+document.addEventListener('visibilitychange', async () => { if (!document.hidden && running) { try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} } });
+
+// drag = move the viewing spot; the numbers show so both devices can be set the same
+let down = null, moved = false, lastTap = 0;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); down = { x: e.clientX, y: e.clientY, ex: st.ex, ey: st.ey }; moved = false; });
+canvas.addEventListener('pointermove', e => { if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 6) moved = true;
+  const k = st.w / cw * 2; st.ex = Math.round(Math.max(-300, Math.min(300, down.ex + dx * k))); st.ey = Math.round(Math.max(20, Math.min(500, down.ey - dy * k)));
+  hint(`觀看位置：左右 ${st.ex} · 高度 ${st.ey}（兩部設成一樣）`); });
+canvas.addEventListener('pointerup', () => { down = null; if (moved) { save(); return; }
+  const now = Date.now(); if (now - lastTap < 350) { running = false; setup.hidden = false; syncUI(); } lastTap = now; });
+}
+</script>
+</body>
+</html>
