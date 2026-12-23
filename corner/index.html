@@ -43,8 +43,11 @@
     <label>屏幕發光部分的闊度（橫放，毫米）<input id="w" type="number" min="40" max="400" step="1"></label>
     <p>用尺量屏幕亮的部分。Fold5 打開橫放約 148 毫米，一般手機橫放約 145–155 毫米。</p>
     <label>屏幕底邊離枱面（毫米）<input id="b" type="number" min="0" max="200" step="1"></label>
-    <label>屏幕邊到轉角的距離（毫米）<input id="g" type="number" min="0" max="40" step="1"></label>
-    <p>兩部設備都要橫放、時間設為自動（動畫按時鐘同步）。開始後：拖動＝調整你的觀看位置（兩部要調成一樣），雙擊＝回到這個設定。</p>
+    <label>屏幕邊到轉角的距離（毫米）<input id="g" type="number" min="-80" max="120" step="1"></label>
+    <label>你的眼睛離枱面多高（毫米）<input id="ey" type="number" min="20" max="600" step="10"></label>
+    <label>你的眼睛離轉角多遠（毫米）<input id="ez" type="number" min="150" max="1500" step="10"></label>
+    <div class="row"><button id="reset" type="button">重設所有數字</button></div>
+    <p>兩部設備都要橫放、時間設為自動（動畫按時鐘同步）。開始後，在每部設備上：<b>拖動</b>＝移動這塊屏的畫面（上下左右），把兩邊在轉角對齊；<b>兩指捏合</b>＝放大縮小；<b>雙擊</b>＝回到這個設定。</p>
     <div class="row"><button id="go" type="button">開始</button></div>
   </div>
 </div>
@@ -207,11 +210,12 @@ requestAnimationFrame(frame);
 
 // ---------- setup screen ----------
 const setup = $('setup');
-function syncUI() { $('sideL').setAttribute('aria-pressed', st.side === 'L'); $('sideR').setAttribute('aria-pressed', st.side === 'R'); $('w').value = st.w; $('b').value = st.b; $('g').value = st.g; }
+function syncUI() { $('sideL').setAttribute('aria-pressed', st.side === 'L'); $('sideR').setAttribute('aria-pressed', st.side === 'R'); $("w").value = Math.round(st.w); $("b").value = Math.round(st.b); $("g").value = Math.round(st.g); $('ey').value = st.ey; $('ez').value = st.ez; }
 syncUI();
 $('sideL').onclick = () => { st.side = 'L'; syncUI(); save(); };
 $('sideR').onclick = () => { st.side = 'R'; syncUI(); save(); };
-['w', 'b', 'g'].forEach(id => $(id).addEventListener('input', () => { const v = +$(id).value; if (v >= 0) { st[id] = v; save(); } }));
+$('reset').onclick = () => { st = { ...DEF, side: st.side }; save(); syncUI(); };
+['w', 'b', 'g', 'ey', 'ez'].forEach(id => $(id).addEventListener('input', () => { const v = +$(id).value; if (v >= 0) { st[id] = v; save(); } }));
 let lock = null;
 $('go').onclick = async () => {
   if (!st.side) { $('sideL').focus(); alertBox('請先選「左屏」或「右屏」'); return; }
@@ -219,21 +223,38 @@ $('go').onclick = async () => {
   try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
   try { await screen.orientation.lock('landscape'); } catch (e) {}
   try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
-  hint('拖動調整觀看位置（兩部要一樣）· 雙擊回到設定');
+  hint('拖動＝移動畫面 · 兩指＝放大縮小 · 雙擊＝設定');
 };
 function alertBox(t) { const p = document.createElement('p'); p.textContent = t; p.style.color = '#ffb0b0'; $('go').parentNode.after(p); setTimeout(() => p.remove(), 3000); }
 function hint(t) { const h = $('hint'); h.textContent = t; h.style.opacity = 1; clearTimeout(hint.t); hint.t = setTimeout(() => { h.style.opacity = 0; }, 5000); }
 document.addEventListener('visibilitychange', async () => { if (!document.hidden && running) { try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} } });
 
-// drag = move the viewing spot; the numbers show so both devices can be set the same
-let down = null, moved = false, lastTap = 0;
-canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); down = { x: e.clientX, y: e.clientY, ex: st.ex, ey: st.ey }; moved = false; });
-canvas.addEventListener('pointermove', e => { if (!down) return;
-  const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 6) moved = true;
-  const k = st.w / cw * 2; st.ex = Math.round(Math.max(-300, Math.min(300, down.ex + dx * k))); st.ey = Math.round(Math.max(20, Math.min(500, down.ey - dy * k)));
-  hint(`觀看位置：左右 ${st.ex} · 高度 ${st.ey}（兩部設成一樣）`); });
-canvas.addEventListener('pointerup', () => { down = null; if (moved) { save(); return; }
-  const now = Date.now(); if (now - lastTap < 350) { running = false; setup.hidden = false; syncUI(); } lastTap = now; });
+// drag = slide this screen's picture (changes where this screen sits along the corner and how high);
+// pinch = resize (changes the screen width the page assumes). Each device is set on its own.
+const ptrs = new Map(); let g0 = null, moved = false, lastTap = 0;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function grab() {
+  const pts = [...ptrs.values()], cx = pts.reduce((s, p) => s + p.x, 0) / pts.length, cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+  const d = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+  g0 = { cx, cy, d, n: pts.length, w: st.w, b: st.b, g: st.g };
+}
+function show() { hint(`位置：左右 ${Math.round(st.g)} · 高低 ${Math.round(st.b)} · 大小 ${Math.round(st.w)}`); }
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (ptrs.size === 1) moved = false; grab(); });
+canvas.addEventListener('pointermove', e => { if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const pts = [...ptrs.values()], cx = pts.reduce((s, p) => s + p.x, 0) / pts.length, cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+  const dx = cx - g0.cx, dy = cy - g0.cy; if (Math.hypot(dx, dy) > 6 || ptrs.size > 1) moved = true;
+  if (ptrs.size > 1 && g0.d > 20) {                     // pinch: spread fingers = bigger picture = the screen covers fewer mm
+    const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y); st.w = clamp(g0.w * g0.d / d, 40, 600);
+  }
+  const k = st.w / cw;                                 // mm per pixel on this screen
+  // picture moves with the finger, so the screen moves the other way in the scene
+  const along = st.side === 'R' ? -dx : dx;            // on the right screen, "away from the corner" is to the right
+  st.g = clamp(g0.g + along * k, -80, 120); st.b = clamp(g0.b + dy * k, -150, 250);
+  show(); });
+const lift = e => { ptrs.delete(e.pointerId); if (ptrs.size) { grab(); return; }
+  if (moved) { save(); return; }
+  const now = Date.now(); if (now - lastTap < 350) { running = false; setup.hidden = false; syncUI(); } lastTap = now; };
+canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 }
 </script>
 </body>
