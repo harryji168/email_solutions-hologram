@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>Taipei 101 pop-out</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04060d; overflow: hidden; color: #fff; font-family: system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 14px; text-align: center; font-size: 14px; color: rgba(220,240,255,.9);
+          pointer-events: none; transition: opacity .8s; text-shadow: 0 1px 4px #000; padding: 0 16px; }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; font-size: 16px; color: #8fd8ff; }
+</style>
+</head>
+<body>
+<div id="load">Loading…</div>
+<canvas id="c" role="img" aria-label="Taipei 101 stands on a ledge in front of a gold-framed night skyline, with fireworks bursting out toward you"></canvas>
+<div id="hint">Tap to start tilt and full screen · Drag to look around · Double-tap to re-centre</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
+<script>
+{
+// Flat phone, "out of the screen": the screen is the wall (z = 0, units mm). A gold-framed box stands out of it,
+// a ledge sticks out further, and Taipei 101 stands on the ledge in front of the frame, rising past its top edge.
+// Tilting the phone moves your viewing spot, so the box and tower shift like real objects.
+const V = THREE.Vector3;
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04060d);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+const rnd = (a, b) => a + Math.random() * (b - a);
+function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t; }
+const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,255,255,.8)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const gold = new THREE.MeshStandardMaterial({ color: 0xd99a22, metalness: 1, roughness: 0.28, envMapIntensity: 0.6 });
+
+// ---------- screen and eye ----------
+let cw = 1, ch = 1, SW = 148, SH = 123;
+const eye = new V(0, 25, 420);
+let look = { x: 0, y: 0 }, lookT = { x: 0, y: 0 };
+const cam = new THREE.PerspectiveCamera(); cam.matrixAutoUpdate = false;
+function aim() {
+  const n = 2, f = 5000, d = eye.z;
+  cam.projectionMatrix.makePerspective((-SW / 2 - eye.x) * n / d, (SW / 2 - eye.x) * n / d, (SH / 2 - eye.y) * n / d, (-SH / 2 - eye.y) * n / d, n, f);
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  cam.matrix.makeTranslation(eye.x, eye.y, eye.z); cam.matrixWorld.copy(cam.matrix); cam.matrixWorldInverse.copy(cam.matrix).invert();
+}
+
+// ---------- textures ----------
+const wallTex = canvasTex(1024, 1024, (g, w, h) => {
+  const gr = g.createRadialGradient(w / 2, h * 0.4, 60, w / 2, h / 2, w * 0.7);
+  gr.addColorStop(0, '#1c2a4a'); gr.addColorStop(0.6, '#0c1428'); gr.addColorStop(1, '#03050b'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.5})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+});
+const skyTex = canvasTex(1024, 768, (g, w, h) => {
+  const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#02030a'); sky.addColorStop(0.55, '#0b1030'); sky.addColorStop(1, '#2a1640');
+  g.fillStyle = sky; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.8})`; g.fillRect(Math.random() * w, Math.random() * h * 0.6, 2, 2); }
+  g.fillStyle = '#fff4d8'; g.beginPath(); g.arc(w * 0.18, h * 0.2, 30, 0, 7); g.fill(); g.fillStyle = '#0b1030'; g.beginPath(); g.arc(w * 0.18 + 12, h * 0.2 - 7, 27, 0, 7); g.fill();
+  g.fillStyle = '#120d26'; g.beginPath(); g.moveTo(0, h);
+  for (let x = 0; x <= w; x += 32) g.lineTo(x, h * 0.72 - Math.sin(x / 260) * 40 - Math.sin(x / 90) * 12); g.lineTo(w, h); g.fill();
+  for (let x = 0; x < w;) { const bw = 18 + Math.random() * 40, bh = 40 + Math.random() * 140;
+    g.fillStyle = '#080812'; g.fillRect(x, h - bh, bw, bh);
+    for (let wy = h - bh + 5; wy < h - 4; wy += 8) for (let wx = x + 3; wx < x + bw - 4; wx += 7)
+      if (Math.random() < 0.3) { g.fillStyle = Math.random() < 0.7 ? 'rgba(255,210,120,.8)' : 'rgba(140,220,255,.75)'; g.fillRect(wx, wy, 3, 4); }
+    x += bw + 3; }
+});
+
+// ---------- room: wall, protruding box, ledge ----------
+const world = new THREE.Group(); scene.add(world);
+const act = new THREE.Group(); scene.add(act);
+let F = {};
+const D = 34;
+const lac = new THREE.MeshStandardMaterial({ color: 0x0b1430, roughness: 0.5, metalness: 0.15, envMapIntensity: 0.25 });
+function buildRoom() {
+  world.clear();
+  const iw = Math.min(SW * 0.6, SH * 0.5 * 1.3), ih = iw / 1.3, FB = iw * 0.08, cy = SH * 0.06;
+  F = { iw, ih, FB, cy, bottom: cy - ih / 2, top: cy + ih / 2 };
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(SW * 3, SH * 3), new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95, envMapIntensity: 0.1 }));
+  wall.receiveShadow = true; world.add(wall);
+  const slab = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lac); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; world.add(m); return m; };
+  slab(iw + 2 * FB, FB, D, 0, F.top + FB / 2, D / 2);
+  slab(FB, ih, D, -iw / 2 - FB / 2, cy, D / 2); slab(FB, ih, D, iw / 2 + FB / 2, cy, D / 2);
+  // the bottom slab carries on forward as a ledge
+  const LEDGE = 46;
+  slab(iw + 2 * FB, FB, D + LEDGE, 0, F.bottom - FB / 2, (D + LEDGE) / 2);
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(iw + 2 * FB + 0.6, 1.2, 1.2), gold); trim.position.set(0, F.bottom - 0.6, D + LEDGE); world.add(trim);
+  F.ledgeFront = D + LEDGE;
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(iw, ih), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false }));
+  sky.position.set(0, cy, 0.3); world.add(sky);
+  const ow = iw / 2 + FB, oh = ih / 2 + FB, sh = new THREE.Shape();
+  sh.moveTo(-ow, -oh); sh.lineTo(ow, -oh); sh.lineTo(ow, oh); sh.lineTo(-ow, oh);
+  const hole = new THREE.Path(); hole.moveTo(-iw / 2, -ih / 2); hole.lineTo(-iw / 2, ih / 2); hole.lineTo(iw / 2, ih / 2); hole.lineTo(iw / 2, -ih / 2); sh.holes.push(hole);
+  const fr = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: FB * 0.35, bevelEnabled: true, bevelThickness: FB * 0.3, bevelSize: FB * 0.3, bevelSegments: 4 }), gold);
+  fr.position.set(0, cy, D - 0.5); fr.castShadow = fr.receiveShadow = true; world.add(fr);
+  placeTower();
+}
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0x9fbfff, 0x101020, 0.45));
+const key = new THREE.DirectionalLight(0xdfe8ff, 0.95); key.position.set(-170, 200, 300); key.target.position.set(0, 0, 0);
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0008;
+Object.assign(key.shadow.camera, { left: -160, right: 160, top: 160, bottom: -160, near: 10, far: 800 });
+scene.add(key, key.target);
+const flashes = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffffff, 0, 220, 2); scene.add(l); return l; });
+
+// ---------- tower on the ledge ----------
+const spinner = new THREE.Group(); act.add(spinner);
+const ring = new THREE.Mesh(new THREE.RingGeometry(1, 1.12, 64), new THREE.MeshBasicMaterial({ color: 0x35e0ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+ring.rotation.x = -Math.PI / 2; act.add(ring);
+let tower = null, towerH = 1;
+new THREE.GLTFLoader().load('../taipei101.glb', g => {
+  tower = g.scene;
+  tower.traverse(o => { if (o.isMesh) { if (new THREE.Box3().setFromObject(o).max.y <= 0) o.visible = false; else o.castShadow = true; } });
+  const box = new THREE.Box3(); tower.traverse(o => { if (o.isMesh && o.visible) box.expandByObject(o); });
+  towerH = box.max.y - box.min.y; const c = box.getCenter(new V());
+  tower.position.set(-c.x, -box.min.y, -c.z); const holder = new THREE.Group(); holder.add(tower); spinner.add(holder);
+  placeTower(); document.getElementById('load').remove();
+}, undefined, () => { document.getElementById('load').textContent = 'The tower could not load. Reload to try again.'; });
+const TOWER_Z = () => D + 20;
+function placeTower() {
+  const h = F.ih * 1.3;                       // taller than the frame opening, so it rises past the top edge
+  spinner.position.set(0, F.bottom, TOWER_Z());
+  spinner.scale.setScalar(h / towerH);
+  ring.position.set(0, F.bottom + 0.2, TOWER_Z()); ring.scale.setScalar(F.iw * 0.16);
+}
+
+// ---------- fireworks in front of the frame ----------
+const N = 5000;
+const pos = new Float32Array(N * 3), col = new Float32Array(N * 3), vel = new Float32Array(N * 3), base = new Float32Array(N * 3), life = new Float32Array(N), maxLife = new Float32Array(N), drag = new Float32Array(N);
+let next = 0; for (let i = 0; i < N; i++) pos[i * 3 + 1] = -9999;
+const pgeo = new THREE.BufferGeometry(); pgeo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pgeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+const sparks = new THREE.Points(pgeo, new THREE.PointsMaterial({ size: 2.6, map: dotTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+sparks.frustumCulled = false; act.add(sparks);
+function emit(p, v, c, l, dr) { const i = next; next = (next + 1) % N; pos.set([p.x, p.y, p.z], i * 3); vel.set([v.x, v.y, v.z], i * 3); base.set([c.r, c.g, c.b], i * 3); life[i] = maxLife[i] = l; drag[i] = dr; }
+const PAL = [0xff3b3b, 0xffd23b, 0x3bff8a, 0x35e0ff, 0xc65bff, 0xff8a2b, 0xffffff, 0xff5fd2];
+const rockets = []; let launchT = 0, flashI = 0;
+function launch() {
+  const c = new THREE.Color(PAL[Math.random() * PAL.length | 0]);
+  const top = F.top + rnd(-F.ih * 0.25, F.ih * 0.15);
+  const p = new V(rnd(-F.iw * 0.45, F.iw * 0.45), F.bottom, rnd(D + 6, F.ledgeFront - 4));
+  const g = 60; rockets.push({ p, v: new V(rnd(-4, 4), Math.sqrt(2 * g * (top - F.bottom)), rnd(-2, 6)), c, g });
+}
+function burst(p, c) {
+  const n = 160 + (Math.random() * 100 | 0), sp = F.iw * rnd(0.3, 0.42), two = Math.random() < 0.35, c2 = new THREE.Color(PAL[Math.random() * PAL.length | 0]);
+  for (let i = 0; i < n; i++) { const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), s = sp * rnd(0.85, 1);
+    emit(p, new V(r * Math.cos(a) * s, u * s, r * Math.sin(a) * s + sp * 0.35), (two && i % 2) ? c2 : c, rnd(1.4, 2.3), 1.1); }
+  const L = flashes[flashI++ % flashes.length]; L.position.copy(p); L.color.copy(c); L.intensity = 3.5;
+}
+function step(dt) {
+  launchT -= dt;
+  if (launchT <= 0) { launch(); if (Math.random() < 0.3) launch(); launchT = rnd(0.35, 0.8); }
+  for (let i = rockets.length - 1; i >= 0; i--) { const r = rockets[i];
+    r.v.y -= r.g * dt; r.p.addScaledVector(r.v, dt);
+    emit(r.p, new V(rnd(-1.5, 1.5), -4, rnd(-1.5, 1.5)), new THREE.Color(0xffc070), 0.35, 2);
+    if (r.v.y <= 2) { burst(r.p.clone(), r.c); rockets.splice(i, 1); } }
+  const floorY = F.bottom + 0.6;
+  for (let i = 0; i < N; i++) { if (life[i] <= 0) continue; life[i] -= dt; const j = i * 3;
+    if (life[i] <= 0) { pos[j + 1] = -9999; col[j] = col[j + 1] = col[j + 2] = 0; continue; }
+    const k = Math.max(0, 1 - drag[i] * dt); vel[j] *= k; vel[j + 1] = vel[j + 1] * k - 26 * dt; vel[j + 2] *= k;
+    pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
+    const onLedge = Math.abs(pos[j]) < F.iw / 2 + F.FB && pos[j + 2] < F.ledgeFront;
+    if (onLedge && pos[j + 1] < floorY && pos[j + 1] > floorY - 3 && vel[j + 1] < 0) { pos[j + 1] = floorY; vel[j + 1] *= -0.35; vel[j] *= 0.6; vel[j + 2] *= 0.6; }
+    let f = life[i] / maxLife[i]; f = f * f * rnd(0.75, 1); col[j] = base[j] * f; col[j + 1] = base[j + 1] * f; col[j + 2] = base[j + 2] * f; }
+  pgeo.attributes.position.needsUpdate = true; pgeo.attributes.color.needsUpdate = true;
+  flashes.forEach(L => { L.intensity = Math.max(0, L.intensity - dt * 5); });
+  spinner.rotation.y += dt * 0.35;
+  ring.material.opacity = 0.55 + 0.3 * Math.sin(performance.now() / 400);
+}
+
+// ---------- gyro: tilting the phone moves your viewing spot ----------
+const tilt = { on: false, base: null, x: 0, y: 0, tx: 0, ty: 0 };
+const GAIN = 1.5, MAXA = 0.5;
+function onOrient(e) {
+  if (e.beta == null || e.gamma == null) return;
+  const a = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * Math.PI / 180;
+  const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
+  if (!tilt.base || tilt.base.a !== a) tilt.base = { b, g, a };
+  const cl = v => Math.max(-MAXA, Math.min(MAXA, v * GAIN));
+  const xd = -Math.sin(cl(g - tilt.base.g)), yd = Math.sin(cl(b - tilt.base.b));
+  tilt.tx = xd * Math.cos(a) - yd * Math.sin(a); tilt.ty = xd * Math.sin(a) + yd * Math.cos(a);
+  if (!tilt.on) { tilt.on = true; showHint('Tilt the phone to look around · Double-tap to re-centre'); }
+}
+addEventListener('deviceorientation', onOrient);
+let asked = false;
+async function askTilt() {
+  if (asked || tilt.on) return; asked = true;
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  setTimeout(() => { if (!tilt.on) showHint('No tilt sensor found here. Drag to look around instead.'); }, 1500);
+}
+function showHint(t) { const h = document.getElementById('hint'); h.textContent = t; h.style.opacity = 1; clearTimeout(showHint.t); showHint.t = setTimeout(() => { h.style.opacity = 0; }, 5000); }
+
+// ---------- layout and loop ----------
+function resize() {
+  cw = canvas.clientWidth; ch = canvas.clientHeight; renderer.setSize(cw, ch, false);
+  const mm = 160 / Math.max(cw, ch); SW = cw * mm; SH = ch * mm; eye.z = Math.max(SW, SH) * 2.6;
+  buildRoom();
+}
+addEventListener('resize', resize); resize();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  step(dt);
+  look.x += (lookT.x - look.x) * 0.1; look.y += (lookT.y - look.y) * 0.1;
+  tilt.x += (tilt.tx - tilt.x) * 0.15; tilt.y += (tilt.ty - tilt.y) * 0.15;
+  const sway = reduce || tilt.on ? 0 : 1, tz = eye.z * 0.42;
+  eye.x = SW * 0.3 + look.x + tilt.x * tz + Math.sin(now / 2600) * SW * 0.05 * sway;
+  eye.y = SH * 0.3 + look.y + tilt.y * tz + Math.sin(now / 3700) * SH * 0.03 * sway;
+  aim(); renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- touch ----------
+setTimeout(() => { if (!tilt.on) document.getElementById('hint').style.opacity = 0; }, 6000);
+let down = null, moved = false, lastTap = 0;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); down = { x: e.clientX, y: e.clientY, lx: lookT.x, ly: lookT.y }; moved = false; });
+canvas.addEventListener('pointermove', e => { if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 6) moved = true;
+  const k = SW / cw * 2.5; lookT.x = Math.max(-SW, Math.min(SW, down.lx + dx * k)); lookT.y = Math.max(-SH, Math.min(SH, down.ly - dy * k)); });
+canvas.addEventListener('pointerup', async () => { down = null; if (moved) return;
+  const now = Date.now(); askTilt();
+  if (now - lastTap < 350) { lookT = { x: 0, y: 0 }; tilt.base = null; }
+  else if (!document.fullscreenElement) { try { await document.documentElement.requestFullscreen(); } catch (e) {} }
+  lastTap = now; });
+}
+</script>
+</body>
+</html>
