@@ -15,7 +15,7 @@
 </head>
 <body>
 <div id="load">Loading…</div>
-<canvas id="c" role="img" aria-label="Taipei 101 stands on a ledge in front of a gold-framed night skyline, with fireworks bursting out toward you"></canvas>
+<canvas id="c" role="img" aria-label="Taipei 101 stands on a round platform in front of a night skyline, with fireworks bursting out toward you"></canvas>
 <div id="hint">Tap to start tilt and full screen · Drag to look around · Double-tap to re-centre</div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
@@ -79,29 +79,21 @@ const skyTex = canvasTex(1024, 768, (g, w, h) => {
 const world = new THREE.Group(); scene.add(world);
 const act = new THREE.Group(); scene.add(act);
 let F = {};
-const D = 34;
+const D = 34, TOWER_Z = () => D + 20;
 const lac = new THREE.MeshStandardMaterial({ color: 0x0b1430, roughness: 0.5, metalness: 0.15, envMapIntensity: 0.25 });
 function buildRoom() {
   world.clear();
-  const iw = Math.min(SW * 0.6, SH * 0.5 * 1.3), ih = iw / 1.3, FB = iw * 0.08, cy = SH * 0.06;
-  F = { iw, ih, FB, cy, bottom: cy - ih / 2, top: cy + ih / 2 };
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(SW * 3, SH * 3), new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95, envMapIntensity: 0.1 }));
+  const iw = Math.min(SW * 0.6, SH * 0.5 * 1.3), ih = iw / 1.3, cy = SH * 0.06;
+  F = { iw, ih, FB: 0, cy, bottom: cy - ih / 2 - SH * 0.08, top: cy + ih / 2 };
+  // the whole screen is the night skyline; the tower stands in front of it
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(SW, SH), new THREE.MeshStandardMaterial({ map: skyTex, roughness: 0.95, envMapIntensity: 0.1, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.55 }));
   wall.receiveShadow = true; world.add(wall);
-  const slab = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lac); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; world.add(m); return m; };
-  slab(iw + 2 * FB, FB, D, 0, F.top + FB / 2, D / 2);
-  slab(FB, ih, D, -iw / 2 - FB / 2, cy, D / 2); slab(FB, ih, D, iw / 2 + FB / 2, cy, D / 2);
-  // the bottom slab carries on forward as a ledge
-  const LEDGE = 46;
-  slab(iw + 2 * FB, FB, D + LEDGE, 0, F.bottom - FB / 2, (D + LEDGE) / 2);
-  const trim = new THREE.Mesh(new THREE.BoxGeometry(iw + 2 * FB + 0.6, 1.2, 1.2), gold); trim.position.set(0, F.bottom - 0.6, D + LEDGE); world.add(trim);
-  F.ledgeFront = D + LEDGE;
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(iw, ih), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false }));
-  sky.position.set(0, cy, 0.3); world.add(sky);
-  const ow = iw / 2 + FB, oh = ih / 2 + FB, sh = new THREE.Shape();
-  sh.moveTo(-ow, -oh); sh.lineTo(ow, -oh); sh.lineTo(ow, oh); sh.lineTo(-ow, oh);
-  const hole = new THREE.Path(); hole.moveTo(-iw / 2, -ih / 2); hole.lineTo(-iw / 2, ih / 2); hole.lineTo(iw / 2, ih / 2); hole.lineTo(iw / 2, -ih / 2); sh.holes.push(hole);
-  const fr = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: FB * 0.35, bevelEnabled: true, bevelThickness: FB * 0.3, bevelSize: FB * 0.3, bevelSegments: 4 }), gold);
-  fr.position.set(0, cy, D - 0.5); fr.castShadow = fr.receiveShadow = true; world.add(fr);
+  // a small round platform under the tower
+  const R = F.iw * 0.24;
+  const pod = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 1.05, 5, 64), new THREE.MeshStandardMaterial({ color: 0x0b1430, roughness: 0.45, metalness: 0.3, envMapIntensity: 0.4 }));
+  pod.position.set(0, F.bottom - 2.5, TOWER_Z()); pod.castShadow = pod.receiveShadow = true; world.add(pod);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 1.02, 0.7, 12, 96), gold); rim.rotation.x = Math.PI / 2; rim.position.set(0, F.bottom, TOWER_Z()); world.add(rim);
+  F.podR = R;
   placeTower();
 }
 
@@ -126,7 +118,7 @@ new THREE.GLTFLoader().load('../taipei101.glb', g => {
   tower.position.set(-c.x, -box.min.y, -c.z); const holder = new THREE.Group(); holder.add(tower); spinner.add(holder);
   placeTower(); document.getElementById('load').remove();
 }, undefined, () => { document.getElementById('load').textContent = 'The tower could not load. Reload to try again.'; });
-const TOWER_Z = () => D + 20;
+
 function placeTower() {
   const h = F.ih * 1.3;                       // taller than the frame opening, so it rises past the top edge
   spinner.position.set(0, F.bottom, TOWER_Z());
@@ -147,7 +139,7 @@ const rockets = []; let launchT = 0, flashI = 0;
 function launch() {
   const c = new THREE.Color(PAL[Math.random() * PAL.length | 0]);
   const top = F.top + rnd(-F.ih * 0.25, F.ih * 0.15);
-  const p = new V(rnd(-F.iw * 0.45, F.iw * 0.45), F.bottom, rnd(D + 6, F.ledgeFront - 4));
+  const p = new V(rnd(-F.iw * 0.45, F.iw * 0.45), F.bottom, TOWER_Z() + rnd(-18, 18));
   const g = 60; rockets.push({ p, v: new V(rnd(-4, 4), Math.sqrt(2 * g * (top - F.bottom)), rnd(-2, 6)), c, g });
 }
 function burst(p, c) {
@@ -168,7 +160,7 @@ function step(dt) {
     if (life[i] <= 0) { pos[j + 1] = -9999; col[j] = col[j + 1] = col[j + 2] = 0; continue; }
     const k = Math.max(0, 1 - drag[i] * dt); vel[j] *= k; vel[j + 1] = vel[j + 1] * k - 26 * dt; vel[j + 2] *= k;
     pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
-    const onLedge = Math.abs(pos[j]) < F.iw / 2 + F.FB && pos[j + 2] < F.ledgeFront;
+    const onLedge = Math.hypot(pos[j], pos[j + 2] - TOWER_Z()) < F.podR;
     if (onLedge && pos[j + 1] < floorY && pos[j + 1] > floorY - 3 && vel[j + 1] < 0) { pos[j + 1] = floorY; vel[j + 1] *= -0.35; vel[j] *= 0.6; vel[j + 2] *= 0.6; }
     let f = life[i] / maxLife[i]; f = f * f * rnd(0.75, 1); col[j] = base[j] * f; col[j + 1] = base[j + 1] * f; col[j + 2] = base[j + 2] * f; }
   pgeo.attributes.position.needsUpdate = true; pgeo.attributes.color.needsUpdate = true;
