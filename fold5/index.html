@@ -2,22 +2,49 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#000000">
 <title>Fold5 Fire 3D</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  video { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; object-fit: fill; background: #000; }
-  #tap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-         background: rgba(0,0,0,.55); color: #fff; font: 500 20px system-ui, sans-serif; text-align: center; padding: 24px; }
+  #stage { position: fixed; inset: 0; touch-action: none; }
+  video { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; height: 100dvh; object-fit: fill;
+          transform-origin: 50% 50%; pointer-events: none; }
+  #fold { position: fixed; left: 0; right: 0; top: 50%; height: 0; border-top: 2px dashed rgba(53,224,255,.9);
+          pointer-events: none; opacity: 0; transition: opacity .3s; }
+  #mid { position: fixed; top: 0; bottom: 0; left: 50%; width: 0; border-left: 2px dashed rgba(53,224,255,.6);
+         pointer-events: none; opacity: 0; transition: opacity .3s; }
+  .show #fold, .show #mid { opacity: 1; }
+  #tap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 14px;
+         background: rgba(0,0,0,.6); color: #fff; font: 500 19px system-ui, sans-serif; text-align: center; padding: 24px; }
   #tap[hidden] { display: none; }
+  #tap small { color: #aaa; font-size: 15px; }
+  #reset { position: fixed; right: 12px; bottom: 12px; font: 500 14px system-ui, sans-serif; color: #fff;
+           background: rgba(0,0,0,.6); border: 1px solid #35e0ff; border-radius: 999px; padding: 8px 14px; display: none; }
+  .show #reset { display: block; }
 </style>
 </head>
 <body>
-<video id="v" src="fire.mp4" autoplay muted loop playsinline preload="auto"></video>
-<div id="tap">Hold the phone sideways (fold running left to right), then tap to start full screen.<br><br>After that, fold the bottom half down to 90°.</div>
+<div id="stage">
+  <video id="v" src="fire.mp4" autoplay muted loop playsinline preload="auto"></video>
+</div>
+<div id="fold"></div><div id="mid"></div>
+<button id="reset" type="button">Reset position</button>
+<div id="tap">
+  <div>Hold the phone sideways (fold running left to right), then tap to start full screen.</div>
+  <small>Drag with one finger to move the picture. Pinch to make it bigger or smaller.<br>
+  Line up the floor edge with the fold (dashed line). Double-tap to show or hide the guides.</small>
+</div>
 <script>
-  const v = document.getElementById('v'), tap = document.getElementById('tap');
+  const v = document.getElementById('v'), tap = document.getElementById('tap'), stage = document.getElementById('stage');
+  let st = { x: 0, y: 0, s: 1 };
+  try { Object.assign(st, JSON.parse(localStorage.getItem('fold5fire') || '{}')); } catch (e) {}
+  const apply = () => {
+    v.style.transform = `translate(${st.x}px, ${st.y}px) scale(${st.s})`;
+    try { localStorage.setItem('fold5fire', JSON.stringify(st)); } catch (e) {}
+  };
+  apply();
+
   let lock = null;
   async function wake() { try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} }
   tap.addEventListener('click', async () => {
@@ -27,8 +54,40 @@
     v.play(); wake();
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); v.play(); } });
-  // Tap again any time (after leaving full screen) to restore it
-  v.addEventListener('click', () => { if (!document.fullscreenElement) tap.hidden = false; });
+
+  // Guides show while moving, then fade
+  let hideT;
+  const guides = (on, ms) => { clearTimeout(hideT); document.body.classList.toggle('show', on); if (on && ms) hideT = setTimeout(() => guides(false), ms); };
+
+  // Drag / pinch
+  const pts = new Map(); let start = null, moved = false, lastTap = 0;
+  const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const mid = () => { const p = [...pts.values()]; return { x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length }; };
+  function begin() { const m = mid(); start = { m, st: { ...st }, d: pts.size > 1 ? dist() : 0 }; }
+  stage.addEventListener('pointerdown', e => {
+    stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); begin(); moved = false;
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const m = mid(), dx = m.x - start.m.x, dy = m.y - start.m.y;
+    if (!moved && Math.hypot(dx, dy) < 6 && pts.size < 2) return;
+    moved = true; guides(true);
+    st.x = start.st.x + dx; st.y = start.st.y + dy;
+    if (pts.size > 1 && start.d) st.s = Math.min(3, Math.max(0.4, start.st.s * dist() / start.d));
+    apply();
+  });
+  const end = e => {
+    pts.delete(e.pointerId);
+    if (pts.size) { begin(); return; }
+    if (moved) { guides(true, 1500); return; }
+    const now = Date.now();
+    if (now - lastTap < 350) guides(!document.body.classList.contains('show'));
+    else if (!document.fullscreenElement) tap.hidden = false;
+    lastTap = now;
+  };
+  stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+  document.getElementById('reset').addEventListener('click', () => { st = { x: 0, y: 0, s: 1 }; apply(); guides(true, 1500); });
 </script>
 </body>
 </html>
