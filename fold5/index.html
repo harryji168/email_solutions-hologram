@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Fold5 Fire 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; object-fit: fill; background: #000; }
+  #tap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+         background: rgba(0,0,0,.55); color: #fff; font: 500 20px system-ui, sans-serif; text-align: center; padding: 24px; }
+  #tap[hidden] { display: none; }
+</style>
+</head>
+<body>
+<video id="v" src="fire.mp4" autoplay muted loop playsinline preload="auto"></video>
+<div id="tap">Hold the phone sideways (fold running left to right), then tap to start full screen.<br><br>After that, fold the bottom half down to 90°.</div>
+<script>
+  const v = document.getElementById('v'), tap = document.getElementById('tap');
+  let lock = null;
+  async function wake() { try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+  tap.addEventListener('click', async () => {
+    tap.hidden = true;
+    try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
+    try { await screen.orientation.lock('landscape'); } catch (e) {}
+    v.play(); wake();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); v.play(); } });
+  // Tap again any time (after leaving full screen) to restore it
+  v.addEventListener('click', () => { if (!document.fullscreenElement) tap.hidden = false; });
+</script>
+</body>
+</html>
