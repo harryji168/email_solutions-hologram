@@ -29,7 +29,7 @@
 <div id="setup">
   <div class="box">
     <h1>兩屏轉角 3D（南京效果）</h1>
-    <p>兩部設備背靠背，屏幕朝外，擺成一個向外的 90° 轉角。你站在轉角正前方看。兩部都打開這個連結，一部選「左屏」，一部選「右屏」。</p>
+    <p>可以用兩部手機／平板，或者一部電腦的兩個顯示器。兩塊屏背靠背，屏幕朝外，擺成一個向外的 90° 轉角。你站在轉角正前方看。兩部都打開這個連結，一部選「左屏」，一部選「右屏」。用電腦的話：開兩個瀏覽器視窗，一個拖到左邊顯示器，一個拖到右邊顯示器，各自按「開始」全屏。選左屏或右屏要看你面對轉角時顯示器實際在哪一邊，不是看 Windows 的「顯示器 4／5」編號。</p>
     <svg viewBox="0 0 300 170" aria-label="Top view: two screens meet at a corner pointing at the viewer">
       <line x1="150" y1="40" x2="60" y2="130" stroke="#35e0ff" stroke-width="6" stroke-linecap="round"/>
       <line x1="150" y1="40" x2="240" y2="130" stroke="#e8b94a" stroke-width="6" stroke-linecap="round"/>
@@ -40,14 +40,15 @@
       <path d="M150 150 L150 60" stroke="#fff" stroke-dasharray="4 4"/>
     </svg>
     <div class="row"><span>這部是：</span><button id="sideL" type="button" aria-pressed="false">左屏</button><button id="sideR" type="button" aria-pressed="false">右屏</button></div>
-    <label>屏幕發光部分的闊度（橫放，毫米）<input id="w" type="number" min="40" max="400" step="1"></label>
-    <p>用尺量屏幕亮的部分。Fold5 打開橫放約 148 毫米，一般手機橫放約 145–155 毫米。</p>
-    <label>屏幕底邊離枱面（毫米）<input id="b" type="number" min="0" max="200" step="1"></label>
-    <label>屏幕邊到轉角的距離（毫米）<input id="g" type="number" min="-80" max="120" step="1"></label>
-    <label>你的眼睛離枱面多高（毫米）<input id="ey" type="number" min="20" max="600" step="10"></label>
-    <label>你的眼睛離轉角多遠（毫米）<input id="ez" type="number" min="150" max="1500" step="10"></label>
+    <label>屏幕發光部分的闊度（橫放，毫米）<input id="w" type="number" min="40" max="2000" step="1"></label>
+    <p>用尺量屏幕亮的部分。Fold5 打開橫放約 148 毫米。或者按一個預設：</p>
+    <div class="row"><button type="button" data-p="148,10,6,170,420">Fold5</button><button type="button" data-p="477,100,20,450,800">22 吋顯示器</button><button type="button" data-p="531,100,20,450,850">24 吋顯示器</button><button type="button" data-p="598,100,25,480,950">27 吋顯示器</button><button type="button" data-p="708,100,25,500,1100">32 吋顯示器</button></div>
+    <label>屏幕底邊離枱面（毫米）<input id="b" type="number" min="0" max="1000" step="1"></label>
+    <label>屏幕邊到轉角的距離（毫米）<input id="g" type="number" min="-80" max="400" step="1"></label>
+    <label>你的眼睛離枱面多高（毫米）<input id="ey" type="number" min="20" max="2000" step="10"></label>
+    <label>你的眼睛離轉角多遠（毫米）<input id="ez" type="number" min="150" max="5000" step="10"></label>
     <div class="row"><button id="reset" type="button">重設所有數字</button></div>
-    <p>兩部設備都要橫放、時間設為自動（動畫按時鐘同步）。開始後，在每部設備上：<b>拖動</b>＝平移這塊屏的畫面（像移動照片），把兩邊在轉角對齊；<b>兩指捏合</b>＝放大縮小；<b>雙擊</b>＝回到這個設定。</p>
+    <p>兩部設備都要橫放、時間設為自動（動畫按時鐘同步）。開始後，在每部設備上：<b>拖動</b>＝平移這塊屏的畫面（像移動照片），把兩邊在轉角對齊；<b>兩指捏合</b>（電腦用滑鼠滾輪）＝放大縮小；電腦也可以用方向鍵微調、＋／－鍵縮放；<b>雙擊</b>＝回到這個設定。</p>
     <div class="row"><button id="go" type="button">開始</button></div>
   </div>
 </div>
@@ -188,11 +189,11 @@ let cw = 1, ch = 1;
 function resize() { cw = canvas.clientWidth; ch = canvas.clientHeight; renderer.setSize(cw, ch, false); }
 addEventListener('resize', resize); resize();
 function face() {
-  const W = st.w, H = st.w * ch / cw, s = Math.SQRT1_2;
+  const K = st.w / 148, W = st.w / K, H = W * ch / cw, s = Math.SQRT1_2, G = st.g / K, B = st.b / K;   // K: monitor-size scale
   const dir = st.side === 'R' ? new V(s, 0, -s) : new V(-s, 0, -s);          // along the screen, away from the corner
-  const near = dir.clone().multiplyScalar(st.g).setY(st.b), far = dir.clone().multiplyScalar(st.g + W).setY(st.b);
+  const near = dir.clone().multiplyScalar(G).setY(B), far = dir.clone().multiplyScalar(G + W).setY(B);
   // lower-left, lower-right, upper-left as the viewer sees this screen
-  return st.side === 'R' ? [near, far, near.clone().setY(st.b + H)] : [far, near, far.clone().setY(st.b + H)];
+  return st.side === 'R' ? [near, far, near.clone().setY(B + H)] : [far, near, far.clone().setY(B + H)];
 }
 
 let running = false, look = { x: 0, y: 0 };
@@ -203,7 +204,7 @@ function frame() {
   fireworks(t);
   if (running) {
     const [pa, pb, pc] = face();
-    aim(pa, pb, pc, new V(st.ex + look.x, st.ey + look.y, st.ez));
+    const K = st.w / 148; aim(pa, pb, pc, new V((st.ex + look.x) / K, (st.ey + look.y) / K, st.ez / K));
     renderer.render(scene, cam);
   }
   requestAnimationFrame(frame);
@@ -216,6 +217,8 @@ function syncUI() { $('sideL').setAttribute('aria-pressed', st.side === 'L'); $(
 syncUI();
 $('sideL').onclick = () => { st.side = 'L'; syncUI(); save(); };
 $('sideR').onclick = () => { st.side = 'R'; syncUI(); save(); };
+document.querySelectorAll('[data-p]').forEach(bt => bt.onclick = () => {
+  const [w, b, g, ey, ez] = bt.dataset.p.split(',').map(Number); Object.assign(st, { w, b, g, ey, ez, ex: 0 }); save(); syncUI(); });
 $('reset').onclick = () => { st = { ...DEF, side: st.side }; save(); syncUI(); };
 ['w', 'b', 'g', 'ey', 'ez'].forEach(id => $(id).addEventListener('input', () => { const v = +$(id).value; if (v >= 0) { st[id] = v; save(); } }));
 let lock = null;
@@ -255,6 +258,20 @@ canvas.addEventListener('pointermove', e => { if (!ptrs.has(e.pointerId)) return
 const lift = e => { ptrs.delete(e.pointerId); if (ptrs.size) { grab(); return; }
   if (moved) { save(); return; }
   const now = Date.now(); if (now - lastTap < 350) { running = false; setup.hidden = false; syncUI(); } lastTap = now; };
+// PC: mouse wheel zooms about the cursor; arrow keys nudge; + and - zoom
+function zoomAt(f, x, y) {
+  const n = clamp(st.zs * f, 0.3, 4) / st.zs, ax = x / cw * 2 - 1, ay = 1 - y / ch * 2;
+  st.zs *= n; st.px = clamp(ax + (st.px - ax) * n, -2, 2); st.py = clamp(ay + (st.py - ay) * n, -2, 2); show(); save();
+}
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+addEventListener('keydown', e => { if (!running) return;
+  const step = (e.shiftKey ? 20 : 2) * 2;
+  if (e.key === 'ArrowLeft') st.px -= step / cw; else if (e.key === 'ArrowRight') st.px += step / cw;
+  else if (e.key === 'ArrowUp') st.py += step / ch; else if (e.key === 'ArrowDown') st.py -= step / ch;
+  else if (e.key === '+' || e.key === '=') return zoomAt(1.02, cw / 2, ch / 2); else if (e.key === '-') return zoomAt(1 / 1.02, cw / 2, ch / 2);
+  else if (e.key === 'Escape' && !document.fullscreenElement) { running = false; setup.hidden = false; syncUI(); return; }
+  else return;
+  e.preventDefault(); show(); save(); });
 canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 }
 </script>
