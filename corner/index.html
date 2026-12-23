@@ -75,8 +75,8 @@ scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new THREE.RoomE
 // ---------- settings ----------
 const DEF = { side: '', w: 148, b: 10, g: 6, ex: 0, ey: 170, ez: 420, px: 0, py: 0, zs: 1 };
 let st = { ...DEF };
-try { Object.assign(st, JSON.parse(localStorage.getItem('corner101') || '{}')); } catch (e) {}
-const save = () => { try { localStorage.setItem('corner101', JSON.stringify(st)); } catch (e) {} };
+try { Object.assign(st, JSON.parse(localStorage.getItem('corner101' + (new URLSearchParams(location.search).get('side') || '')) || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('corner101' + (new URLSearchParams(location.search).get('side') || ''), JSON.stringify(st)); } catch (e) {} };
 
 // ---------- textures ----------
 function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
@@ -213,6 +213,10 @@ requestAnimationFrame(frame);
 
 // ---------- setup screen ----------
 const setup = $('setup');
+// Link settings, e.g. ?side=L&w=531&go=1 : open straight into one side (for scripted two-monitor setups)
+const q = new URLSearchParams(location.search);
+if (/^[LR]$/.test(q.get('side') || '')) st.side = q.get('side');
+['w', 'b', 'g', 'ex', 'ey', 'ez'].forEach(k => { const v = parseFloat(q.get(k)); if (isFinite(v)) st[k] = v; });
 function syncUI() { $('sideL').setAttribute('aria-pressed', st.side === 'L'); $('sideR').setAttribute('aria-pressed', st.side === 'R'); $("w").value = Math.round(st.w); $("b").value = Math.round(st.b); $("g").value = Math.round(st.g); $('ey').value = st.ey; $('ez').value = st.ez; }
 syncUI();
 $('sideL').onclick = () => { st.side = 'L'; syncUI(); save(); };
@@ -222,6 +226,7 @@ document.querySelectorAll('[data-p]').forEach(bt => bt.onclick = () => {
 $('reset').onclick = () => { st = { ...DEF, side: st.side }; save(); syncUI(); };
 ['w', 'b', 'g', 'ey', 'ez'].forEach(id => $(id).addEventListener('input', () => { const v = +$(id).value; if (v >= 0) { st[id] = v; save(); } }));
 let lock = null;
+if (q.get('go') === '1' && st.side) { setup.hidden = true; running = true; }
 $('go').onclick = async () => {
   if (!st.side) { $('sideL').focus(); alertBox('請先選「左屏」或「右屏」'); return; }
   setup.hidden = true; running = true;
