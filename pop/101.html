@@ -170,11 +170,17 @@ function step(dt) {
 }
 
 // ---------- gyro: tilting the phone moves your viewing spot ----------
-const tilt = { on: false, base: null, x: 0, y: 0, tx: 0, ty: 0 };
+const tilt = { on: false, base: null, x: 0, y: 0, tx: 0, ty: 0 }; window.__tilt = tilt;   // read by the automated tests
 const GAIN = 1.5, MAXA = 0.5;
 function rotFrom(al, be, ga) {      // W3C device orientation: R = Rz(alpha)·Rx(beta)·Ry(gamma)
   const d = Math.PI / 180, ca = Math.cos(al * d), sa = Math.sin(al * d), cb = Math.cos(be * d), sb = Math.sin(be * d), cg = Math.cos(ga * d), sg = Math.sin(ga * d);
   return [[ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg], [sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg], [-cb * sg, sb, cb * cg]];
+}
+function ortho(M) {                 // re-square a blended rotation matrix (columns stay unit length and at right angles)
+  const c = j => [M[0][j], M[1][j], M[2][j]], n = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+  const x = n(c(0)), y0 = c(1), d = x[0] * y0[0] + x[1] * y0[1] + x[2] * y0[2], y = n(y0.map((v, i) => v - d * x[i]));
+  const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  return [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]];
 }
 function onOrient(e) {
   if (e.beta == null || e.gamma == null) return;
@@ -182,7 +188,11 @@ function onOrient(e) {
   // phone is sideways. Compare with the rotation at the start, then read the small turn about the screen's axes.
   const a = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * Math.PI / 180;
   const R = rotFrom(e.alpha || 0, e.beta, e.gamma);
-  if (!tilt.base || tilt.base.a !== a) tilt.base = { R, a };
+  const now = performance.now();
+  if (!tilt.base || tilt.base.a !== a) tilt.base = { R: R.map(r => r.slice()), a, t: now };
+  // the centre slowly follows how you hold the phone (about 3 s), so a new holding angle re-centres by itself
+  const k = 1 - Math.exp(-Math.min(0.5, (now - tilt.base.t) / 1000) / 3); tilt.base.t = now;
+  tilt.base.R = ortho(tilt.base.R.map((r, i) => r.map((v, j) => v + (R[i][j] - v) * k)));
   const B = tilt.base.R, Q = (i, j) => B[0][i] * R[0][j] + B[1][i] * R[1][j] + B[2][i] * R[2][j];   // Bᵀ·R
   const rx = (Q(2, 1) - Q(1, 2)) / 2, ry = (Q(0, 2) - Q(2, 0)) / 2;                                  // turn about device x, y
   const cl = v => Math.max(-MAXA, Math.min(MAXA, Math.asin(Math.max(-1, Math.min(1, v))) * GAIN));
