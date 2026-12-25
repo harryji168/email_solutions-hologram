@@ -20,12 +20,16 @@
   label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   input[type=number] { font-size: 16px; width: 90px; padding: 8px; border-radius: 8px; border: 1px solid #456; background: #0b1428; color: #fff; }
   svg { width: 100%; max-width: 360px; align-self: center; }
+  #act { position: sticky; bottom: -20px; padding: 12px 0 20px; background: #050914; box-shadow: 0 -10px 14px #050914; }
+  #rot { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; background: #04060d; font-size: 18px; line-height: 1.6; z-index: 5; pointer-events: none; }
+  @media (orientation: portrait) { body.run #rot { display: grid; } }
   #hint { position: fixed; left: 0; right: 0; bottom: 10px; text-align: center; font-size: 13px; color: rgba(200,230,255,.8); pointer-events: none; transition: opacity .8s; }
 </style>
 </head>
 <body>
 <canvas id="c" role="img" aria-label="Taipei 101 with fireworks, drawn across two screens that form an outward corner"></canvas>
 <div id="hint"></div>
+<div id="rot">請把手機橫放<br>（兩塊屏都要橫放）<br><small style="color:#9ab">雙擊回到設定</small></div>
 <div id="setup">
   <div class="box">
     <h1>兩屏轉角 3D（南京效果）</h1>
@@ -49,7 +53,7 @@
     <label>你的眼睛離轉角多遠（毫米）<input id="ez" type="number" min="150" max="5000" step="10"></label>
     <div class="row"><button id="reset" type="button">重設所有數字</button></div>
     <p>兩部設備都要橫放、時間設為自動（動畫按時鐘同步）。開始後，在每部設備上：<b>拖動</b>＝平移這塊屏的畫面（像移動照片），把兩邊在轉角對齊；<b>兩指捏合</b>（電腦用滑鼠滾輪）＝放大縮小；電腦也可以用方向鍵微調、＋／－鍵縮放；<b>雙擊</b>＝回到這個設定。</p>
-    <div class="row"><button id="go" type="button">開始</button><a href="?preview=1" style="color:#35e0ff;font-size:16px;padding:10px 4px">沒有兩部設備？先在網上預覽效果</a></div>
+    <div class="row" id="act"><button id="go" type="button">開始</button><a href="?preview=1" style="color:#35e0ff;font-size:16px;padding:10px 4px">沒有兩部設備？先在網上預覽效果</a></div>
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
@@ -227,7 +231,7 @@ document.querySelectorAll('[data-p]').forEach(bt => bt.onclick = () => {
 $('reset').onclick = () => { st = { ...DEF, side: st.side }; save(); syncUI(); };
 ['w', 'b', 'g', 'ey', 'ez'].forEach(id => $(id).addEventListener('input', () => { const v = +$(id).value; if (v >= 0) { st[id] = v; save(); } }));
 let lock = null;
-if (q.get('go') === '1' && st.side) { setup.hidden = true; running = true; }
+if (q.get('go') === '1' && st.side) { setup.hidden = true; running = true; document.body.classList.add('run'); }
 
 // ---------- online preview (?preview=1): both faces drawn onto two virtual screens set as an outward corner ----------
 // Each face is drawn exactly as a real device would draw it (from the fixed viewing spot), then shown on a
@@ -261,7 +265,9 @@ if (preview) {
     for (const side of ['L', 'R']) { st.side = side; const [pa, pb, pc] = face(); aim(pa, pb, pc, EYE); renderer.setRenderTarget(rts[side]); renderer.render(scene, cam); }
     Object.assign(st, keep); cw = kcw; ch = kch; renderer.setRenderTarget(null);
     yaw += (yawT - yaw) * 0.12; pitch += (pitchT - pitch) * 0.12; dist += (distT - dist) * 0.12;
-    pcam.aspect = cw / ch; pcam.updateProjectionMatrix();
+    pcam.aspect = cw / ch;                 // keep the whole corner in view on narrow screens too
+    pcam.fov = pcam.aspect >= 1.3 ? 23 : 2 * Math.atan(Math.tan(11.5 * Math.PI / 180) * 1.3 / pcam.aspect) * 180 / Math.PI;
+    pcam.updateProjectionMatrix();
     pcam.position.set(TGT.x + Math.sin(yaw) * Math.cos(pitch) * dist, TGT.y + Math.sin(pitch) * dist, TGT.z + Math.cos(yaw) * Math.cos(pitch) * dist);
     pcam.lookAt(TGT); renderer.render(pscene, pcam);
     const atEye = Math.abs(yaw) < 0.06 && Math.abs(pitch - P0) < 0.06;
@@ -277,7 +283,7 @@ if (preview) {
 }
 $('go').onclick = async () => {
   if (!st.side) { $('sideL').focus(); alertBox('請先選「左屏」或「右屏」'); return; }
-  setup.hidden = true; running = true;
+  setup.hidden = true; running = true; document.body.classList.add('run');
   try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
   try { await screen.orientation.lock('landscape'); } catch (e) {}
   try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -310,7 +316,7 @@ canvas.addEventListener('pointermove', e => { if (!ptrs.has(e.pointerId)) return
   show(); });
 const lift = e => { if (preview) return; ptrs.delete(e.pointerId); if (ptrs.size) { grab(); return; }
   if (moved) { save(); return; }
-  const now = Date.now(); if (now - lastTap < 350) { running = false; setup.hidden = false; syncUI(); } lastTap = now; };
+  const now = Date.now(); if (now - lastTap < 350) { running = false; document.body.classList.remove('run'); setup.hidden = false; syncUI(); } lastTap = now; };
 // PC: mouse wheel zooms about the cursor; arrow keys nudge; + and - zoom
 function zoomAt(f, x, y) {
   const n = clamp(st.zs * f, 0.3, 4) / st.zs, ax = x / cw * 2 - 1, ay = 1 - y / ch * 2;
@@ -322,7 +328,7 @@ addEventListener('keydown', e => { if (!running) return;
   if (e.key === 'ArrowLeft') st.px -= step / cw; else if (e.key === 'ArrowRight') st.px += step / cw;
   else if (e.key === 'ArrowUp') st.py += step / ch; else if (e.key === 'ArrowDown') st.py -= step / ch;
   else if (e.key === '+' || e.key === '=') return zoomAt(1.02, cw / 2, ch / 2); else if (e.key === '-') return zoomAt(1 / 1.02, cw / 2, ch / 2);
-  else if (e.key === 'Escape' && !document.fullscreenElement) { running = false; setup.hidden = false; syncUI(); return; }
+  else if (e.key === 'Escape' && !document.fullscreenElement) { running = false; document.body.classList.remove('run'); setup.hidden = false; syncUI(); return; }
   else return;
   e.preventDefault(); show(); save(); });
 canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
