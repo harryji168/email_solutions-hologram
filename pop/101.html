@@ -172,13 +172,21 @@ function step(dt) {
 // ---------- gyro: tilting the phone moves your viewing spot ----------
 const tilt = { on: false, base: null, x: 0, y: 0, tx: 0, ty: 0 };
 const GAIN = 1.5, MAXA = 0.5;
+function rotFrom(al, be, ga) {      // W3C device orientation: R = Rz(alpha)·Rx(beta)·Ry(gamma)
+  const d = Math.PI / 180, ca = Math.cos(al * d), sa = Math.sin(al * d), cb = Math.cos(be * d), sb = Math.sin(be * d), cg = Math.cos(ga * d), sg = Math.sin(ga * d);
+  return [[ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg], [sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg], [-cb * sg, sb, cb * cg]];
+}
 function onOrient(e) {
   if (e.beta == null || e.gamma == null) return;
+  // Work from the phone's full rotation, not the raw beta/gamma: those flip by 180° near upright when the
+  // phone is sideways. Compare with the rotation at the start, then read the small turn about the screen's axes.
   const a = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * Math.PI / 180;
-  const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
-  if (!tilt.base || tilt.base.a !== a) tilt.base = { b, g, a };
-  const cl = v => Math.max(-MAXA, Math.min(MAXA, v * GAIN));
-  const xd = -Math.sin(cl(g - tilt.base.g)), yd = Math.sin(cl(b - tilt.base.b));
+  const R = rotFrom(e.alpha || 0, e.beta, e.gamma);
+  if (!tilt.base || tilt.base.a !== a) tilt.base = { R, a };
+  const B = tilt.base.R, Q = (i, j) => B[0][i] * R[0][j] + B[1][i] * R[1][j] + B[2][i] * R[2][j];   // Bᵀ·R
+  const rx = (Q(2, 1) - Q(1, 2)) / 2, ry = (Q(0, 2) - Q(2, 0)) / 2;                                  // turn about device x, y
+  const cl = v => Math.max(-MAXA, Math.min(MAXA, Math.asin(Math.max(-1, Math.min(1, v))) * GAIN));
+  const xd = -Math.sin(cl(ry)), yd = Math.sin(cl(rx));
   tilt.tx = xd * Math.cos(a) - yd * Math.sin(a); tilt.ty = xd * Math.sin(a) + yd * Math.cos(a);
   if (!tilt.on) { tilt.on = true; showHint('Tilt the phone to look around · Double-tap to re-centre'); }
 }
