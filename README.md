@@ -42,3 +42,16 @@ video leaves the device.
 - `fan/taipei101_smallfan_320.mp4` - 320x320, bolder and brighter, for a small 160-LED fan
 
 Both are 10 seconds at 30 fps on a pure black background and loop cleanly.
+
+## Corner 3D and floating-image pages (`show/`)
+
+Menu: https://harryji168.github.io/email_solutions-hologram/show/
+
+- `show/ghost_test.html` - nine test samples on pure black, for a projector on a net or gauze (keys 1-9, `H` = help)
+- `show/ghost_cat.html` - the cat alone; `?h=1` mirrors it for rear projection or a glass reflection
+- `show/projector_test/` - the same samples as 1080p MP4 files, for a USB stick (front projection)
+- `show/corner_box.html`, `corner_cat.html`, `corner_warm.html` - two monitors as an outward corner, `?side=L` and `?side=R`
+- `show/settings.html` - carries tuned screen positions from another copy of the pages into this one
+- `show/make_ghost_test.py` - builds `ghost_test.html` from the models in `corner_box.html`; edit it, not the output
+
+Ginza backdrop (`show/photos/ginza_1920.jpg`): Basile Morin, CC BY-SA 4.0, Wikimedia Commons, resized.

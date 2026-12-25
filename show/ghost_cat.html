@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<title>Ghost cat (teleprompter glass)</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="toast" style="position:fixed;left:50%;top:2vh;transform:translateX(-50%);background:rgba(0,0,0,.7);color:#fff;font:bold 1.6vw Arial,sans-serif;padding:.6vh 1.5vw;border-radius:8px;opacity:0;transition:opacity .4s;pointer-events:none;white-space:nowrap"></div>
+<script>
+
+// as corner_warm.html: units mm, corner edge = x=0,z=0, desk = y=0, viewer on +z. Open ?side=L and ?side=R.
+// Keys: W/S eye height, Q/E eye distance (shared with the 烤紅薯 page), R reset. Both screens follow the clock (16 s loop).
+const CAL = { L: { w: 628, b: 100, g: 3 }, R: { w: 651, b: 90, g: 3 } };
+const q = new URLSearchParams(location.search);
+const side = q.get('side') === 'R' ? 'R' : 'L';
+const num = (k, d) => { const v = parseFloat(q.get(k)); return isFinite(v) ? v : d; };
+const st = { w: num('w', CAL[side].w), b: num('b', CAL[side].b), g: num('g', CAL[side].g), ex: num('ex', 0), ey: num('ey', 300), ez: num('ez', 850) };
+const EYEKEY = 'cornerWarmEye' + side;
+try { const e = JSON.parse(localStorage.getItem(EYEKEY) || 'null'); if (e && !q.has('ey')) { st.ey = e.ey; st.ez = e.ez; } } catch (x) {}
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(), step = e.shiftKey ? 50 : 10;
+  if (k === 'w') st.ey += step; else if (k === 's') st.ey = Math.max(50, st.ey - step);
+  else if (k === 'e') st.ez += step; else if (k === 'q') st.ez = Math.max(200, st.ez - step);
+  else if (k === 'r') { st.ey = num('ey', 300); st.ez = num('ez', 850); }
+  else return;
+  try { localStorage.setItem(EYEKEY, JSON.stringify({ ey: st.ey, ez: st.ez })); } catch (x) {}
+  const el = document.getElementById('toast'); el.textContent = (side === 'R' ? '右屏' : '左屏') + '  眼高 ' + st.ey + ' mm (W/S)   離轉角 ' + st.ez + ' mm (Q/E)   R＝重設   兩屏要一樣';
+  el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0, 2500);
+});
+const LOOP = 16;
+const T0 = num('t', NaN);
+
+const V = THREE.Vector3;
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(1);
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.45;   // GHOST: brighter, the glass reflects only ~30 %
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x000000);   // GHOST: black = transparent on the glass
+
+// ---------- textures drawn in code ----------
+function canvasTex(w, h, draw, rep) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); } t.anisotropy = 8; return t; }
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+// orange tabby fur: darker back, stripes running down the sides, cream underneath (sphere UV: v=0 top, v=1 bottom)
+const furTex = canvasTex(1024, 512, (x, w, h) => {
+  const g = x.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#b45a1e'); g.addColorStop(0.35, '#d9843c'); g.addColorStop(0.62, '#eaa860'); g.addColorStop(0.78, '#f3dcc0'); g.addColorStop(1, '#f6ece0');
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < 34; i++) {                                   // tabby stripes
+    const u = (i + rnd() * 0.5) / 34 * w, wd = 7 + rnd() * 10, len = h * (0.45 + rnd() * 0.25);
+    x.strokeStyle = `rgba(122,52,14,${0.45 + rnd() * 0.25})`; x.lineWidth = wd; x.lineCap = 'round'; x.beginPath(); x.moveTo(u, 0);
+    for (let y = 0; y <= len; y += 16) x.lineTo(u + Math.sin(y * 0.03 + i) * 9, y); x.stroke(); }
+  for (let k = 0; k < 26000; k++) {                                  // short fur strokes
+    const px = rnd() * w, py = rnd() * h, l = 3 + rnd() * 6, a = Math.PI / 2 + (rnd() - 0.5) * 0.6;
+    x.strokeStyle = rnd() < 0.5 ? `rgba(255,235,205,${rnd() * 0.18})` : `rgba(90,40,10,${rnd() * 0.16})`; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke(); }
+});
+const creamTex = canvasTex(512, 256, (x, w, h) => { x.fillStyle = '#f5efe6'; x.fillRect(0, 0, w, h);
+  for (let k = 0; k < 9000; k++) { const px = rnd() * w, py = rnd() * h, l = 2 + rnd() * 5; x.strokeStyle = rnd() < 0.5 ? `rgba(255,255,255,${rnd() * 0.3})` : `rgba(150,120,100,${rnd() * 0.12})`;
+    x.beginPath(); x.moveTo(px, py); x.lineTo(px + (rnd() - 0.5) * 2, py + l); x.stroke(); } });
+// eye: amber-green iris with a vertical slit pupil, centred where the sphere faces +z (u = 0.25, v = 0.5)
+const eyeTex = canvasTex(512, 256, (x, w, h) => {
+  x.fillStyle = '#f4f0e6'; x.fillRect(0, 0, w, h);
+  const cx = 128, cy = 128, r = 62, g = x.createRadialGradient(cx, cy, 4, cx, cy, r);
+  g.addColorStop(0, '#d8c24a'); g.addColorStop(0.55, '#9fb43c'); g.addColorStop(0.9, '#5d7a24'); g.addColorStop(1, '#2c3a12');
+  x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
+  for (let k = 0; k < 90; k++) { const a = rnd() * 7; x.strokeStyle = `rgba(60,70,10,${rnd() * 0.4})`; x.beginPath(); x.moveTo(cx + Math.cos(a) * 14, cy + Math.sin(a) * 14); x.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); x.stroke(); }
+  x.fillStyle = '#0a0806'; x.beginPath(); x.ellipse(cx, cy, 9, 46, 0, 0, 7); x.fill();
+});
+function aoTex(top, sides, bottom) { return canvasTex(512, 512, (x, w, h) => {   // soft room shading for the white walls
+  x.fillStyle = '#f2f0ec'; x.fillRect(0, 0, w, h);
+  const add = (x0, y0, x1, y1, a) => { const g = x.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, `rgba(70,65,60,${a})`); g.addColorStop(1, 'rgba(70,65,60,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); };
+  if (top) add(0, 0, 0, h * 0.45, top); if (bottom) add(0, h, 0, h * 0.7, bottom);
+  if (sides) { add(0, 0, w * 0.3, 0, sides); add(w, 0, w * 0.7, 0, sides); }
+}); }
+const plaster = canvasTex(256, 256, (x, w, h) => { x.fillStyle = '#f4f3f0'; x.fillRect(0, 0, w, h);
+  for (let k = 0; k < 3000; k++) { x.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '120,115,110'},${rnd() * 0.08})`; x.fillRect(rnd() * w, rnd() * h, 2, 2); } }, [3, 3]);
+const blobTex = canvasTex(128, 128, (x, w, h) => { const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(40,35,30,.55)'); g.addColorStop(0.6, 'rgba(40,35,30,.2)'); g.addColorStop(1, 'rgba(40,35,30,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+
+// ---------- the white box behind the screens (local frame: x' along the right screen, -z' along the left screen) ----------
+const room = new THREE.Group(); room.rotation.y = Math.PI / 4; scene.add(room);
+const D = 650, Y0 = 120, Y1 = 410, OUT = 150, TH = 60, SW = 40;
+const wallA = new THREE.Mesh(new THREE.PlaneGeometry(D, Y1 - Y0), new THREE.MeshStandardMaterial({ map: aoTex(0.35, 0.25, 0.15), roughness: 0.95 }));
+wallA.position.set(D, (Y0 + Y1) / 2, -D / 2); wallA.rotation.y = -Math.PI / 2; room.add(wallA);
+const wallB = new THREE.Mesh(new THREE.PlaneGeometry(D, Y1 - Y0), new THREE.MeshStandardMaterial({ map: aoTex(0.35, 0.25, 0.15), roughness: 0.95 }));
+wallB.position.set(D / 2, (Y0 + Y1) / 2, -D); room.add(wallB);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(D, D), new THREE.MeshStandardMaterial({ map: aoTex(0.18, 0, 0), roughness: 0.9 }));
+floor.rotation.x = -Math.PI / 2; floor.position.set(D / 2, Y0, -D / 2); room.add(floor);
+const ceil = new THREE.Mesh(new THREE.PlaneGeometry(D, D), new THREE.MeshStandardMaterial({ color: 0xcfccc7, roughness: 1 }));
+ceil.rotation.x = Math.PI / 2; ceil.position.set(D / 2, Y1, -D / 2); room.add(ceil);
+const frameMat = new THREE.MeshStandardMaterial({ map: plaster, roughness: 0.85 });
+function bar(x0, x1, y0, y1, z0, z1) { const b = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), frameMat);
+  b.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); room.add(b); return b; }
+// thick white ledges top and bottom that stick out toward the viewer; the right face's piece owns the corner block
+bar(-OUT, D + 20, Y0 - TH, Y0, -10, OUT);  bar(-OUT, 10, Y0 - TH, Y0, -D - 20, -10);
+bar(-OUT, D + 20, Y1, Y1 + TH, -10, OUT);  bar(-OUT, 10, Y1, Y1 + TH, -D - 20, -10);
+bar(D - SW, D + 20, Y0, Y1, -10, OUT);      bar(-OUT, 10, Y0, Y1, -D - 20, -D + SW);      // outer sides
+bar(-OUT, D + 300, Y1 + TH, 1200, -10, 10); bar(-10, 10, Y1 + TH, 1200, -D - 300, -10);    // building above
+bar(-OUT, D + 300, -400, Y0 - TH, -10, 10); bar(-10, 10, -400, Y0 - TH, -D - 300, -10);   // building below
+
+// ---------- lights: daylight + a strong back rim light so the cat's outline glows on the glass (GHOST) ----------
+{ const rim = new THREE.DirectionalLight(0xffe6c8, 1.6); rim.position.set(300, 600, -1600); scene.add(rim);
+  const rim2 = new THREE.DirectionalLight(0xc8dcff, 0.9); rim2.position.set(-900, 300, -1200); scene.add(rim2); }
+scene.add(new THREE.HemisphereLight(0xf4f6ff, 0x9a948c, 0.75));
+const sun = new THREE.DirectionalLight(0xfff4e6, 1.25); sun.position.set(-450, 1500, 900); sun.target.position.set(0, 150, -150); scene.add(sun, sun.target);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -900, right: 900, top: 900, bottom: -900, near: 100, far: 4000 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 1.5; sun.shadow.radius = 4;
+const fill = new THREE.DirectionalLight(0xe8eeff, 0.3); fill.position.set(900, 400, 600); scene.add(fill);
+
+// ---------- the cat (its own frame: faces +z, y up, origin on the floor under the body) ----------
+const fur = new THREE.MeshStandardMaterial({ map: furTex, roughness: 0.95 });
+const cream = new THREE.MeshStandardMaterial({ map: creamTex, roughness: 0.95 });
+const pink = new THREE.MeshStandardMaterial({ color: 0xe39a97, roughness: 0.6 });
+const dark = new THREE.MeshStandardMaterial({ color: 0x3a1614, roughness: 0.7 });
+const eyeMat = new THREE.MeshStandardMaterial({ map: eyeTex, roughness: 0.12 });
+const SPH = new THREE.SphereGeometry(1, 48, 32);
+function ell(rx, ry, rz, mat, x, y, z, parent) { const m = new THREE.Mesh(SPH, mat); m.scale.set(rx, ry, rz); m.position.set(x, y, z); parent.add(m); return m; }
+const cat = new THREE.Group(); scene.add(cat); cat.scale.setScalar(0.8);
+const body = new THREE.Group(); cat.add(body);
+ell(60, 58, 100, fur, 0, 135, -20, body);           // torso
+ell(48, 36, 78, cream, 0, 106, -12, body);          // belly
+ell(50, 60, 46, cream, 0, 134, 74, body);           // chest
+ell(60, 62, 58, fur, 0, 138, -88, body);            // hips
+ell(42, 50, 44, fur, 0, 180, 92, body);             // neck
+const head = new THREE.Group(); head.position.set(0, 218, 120); head.rotation.order = 'YXZ'; body.add(head);
+ell(64, 56, 58, fur, 0, 0, 0, head);                // skull
+ell(24, 20, 22, cream, 15, -18, 40, head); ell(24, 20, 22, cream, -15, -18, 40, head);   // muzzle
+const jaw = ell(17, 11, 17, cream, 0, -32, 34, head);
+const mouth = ell(13, 1, 8, dark, 0, -27, 44, head);
+const tongue = ell(8, 1, 7, pink, 0, -30, 44, head);
+ell(9, 6, 7, pink, 0, -5, 57, head);                // nose
+const eyes = [], lids = [];
+for (const sx of [1, -1]) {
+  const e = new THREE.Mesh(SPH, eyeMat); e.scale.setScalar(14); e.position.set(sx * 24, 9, 42); e.rotation.y = sx * 0.28; head.add(e); eyes.push(e);
+  const glint = new THREE.Mesh(SPH, new THREE.MeshBasicMaterial({ color: 0xffffff })); glint.scale.setScalar(2.4); glint.position.set(sx * 24 - 4, 15, 55); head.add(glint);
+  const lid = ell(15.5, 15.5, 15.5, fur, sx * 24, 9, 42, head); lid.visible = false; lids.push(lid);
+}
+const ears = [];
+for (const sx of [1, -1]) {
+  const ear = new THREE.Group(); ear.position.set(sx * 33, 40, -4); ear.rotation.z = -sx * 0.32; head.add(ear);
+  const o = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 24), fur); o.scale.set(23, 46, 12); o.position.y = 20; ear.add(o);
+  const i = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 24), pink); i.scale.set(14, 32, 5); i.position.set(0, 17, 7); ear.add(i);
+  ears.push(ear);
+}
+{ const pts = []; for (const sx of [1, -1]) for (let k = -1; k <= 1; k++) pts.push(new V(sx * 22, -16 + k * 3, 48), new V(sx * 90, -8 + k * 10, 36 - k * 4));
+  head.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }))); }
+function leg(x, y, z, back) { const g = new THREE.Group(); g.position.set(x, y, z); body.add(g);
+  if (back) ell(30, 52, 42, fur, 0, -26, -4, g);
+  const up = new THREE.Mesh(new THREE.CylinderGeometry(19, 16, 80, 24), fur); up.position.y = -45; g.add(up);
+  const sock = new THREE.Mesh(new THREE.CylinderGeometry(16, 15, 46, 24), cream); sock.position.y = -100; g.add(sock);
+  ell(19, 12, 25, cream, 0, -120, 7, g); return g; }
+const FL = leg(30, 130, 72), FR = leg(-30, 130, 72), BL = leg(32, 132, -90, true), BR = leg(-32, 132, -90, true);
+const TN = 34; const tail = []; for (let i = 0; i < TN; i++) tail.push(ell(1, 1, 1, fur, 0, 0, 0, body));
+const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
+blob.rotation.x = -Math.PI / 2; scene.add(blob);
+
+scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+[wallA, wallB, floor, ceil, blob].forEach(m => m.castShadow = false);
+eyes.forEach(e => e.castShadow = false);
+
+
+// 1 left-right drawn at 72 %, 2 the seam middle cut 24 mm (each screen slides the object toward its seam by half), 3 smaller when far
+
+// sliders in corner_box.html (same site -> same localStorage 'cornerBar') are used here too.
+const RULE = (() => { let b = {}; try { b = JSON.parse(localStorage.getItem('cornerBar') || '{}') || {}; } catch (x) {} return { w: 1, cut: 0, c0: 1 }; })();   // GHOST: the 72 % / seam-cut / seam-size rules are for the two-screen corner only
+const farScale = d => Math.max(0.45, Math.min(1.3, 1 - (d - 230) * 0.0025));
+const centerScale = u => { const k = Math.min(1, Math.abs(u) / 150); return RULE.c0 + (1 - RULE.c0) * (1 - Math.cos(k * Math.PI)) / 2; };
+const CAT_BASE = 0.8 / farScale(120);
+let catFs = 1;
+function seamCutCorner(pa, pb) {   // rule 2, only while the cat overlaps the seam (it walks on the right screen, so normally 0)
+  const u = cat.position.x, half = 70 * cat.scale.x, k = Math.max(0, Math.min(1, 1 - (Math.abs(u) - half) / 60));
+  if (!k) return 0; const vr = pb.clone().sub(pa).normalize(), c = RULE.cut / 2 * catFs * k * (side === 'L' ? 1 : -1);
+  cat.position.addScaledVector(vr, c); return c;
+}
+
+// Moving the mouse over either screen puts a red laser dot on the floor where the pointer points (ray from the eye through the
+// pointer); the cat turns and walks to it (rules still apply: small far, big near, 72 % wide). The screen with the mouse runs the
+// cat and sends its state to the other screen (localStorage, same browser). F = back to the 16 s show.
+const FKEY = 'ghostCatFollow';
+const FOL = { on: false, lead: false, tx: 235, tz: -300, x: 235, z: -560, yaw: 0, amp: 0, ph: 0, sent: 0, prev: 0,
+
+  // click = meow, double-click = paw swat at you, tail swishes harder while chasing
+  st: 'chase', stT: 0, mt: 0, crouch: 0, sit: 0, jumpY: 0, leapS: -1, lf: null, meowAt: 0, swatAt: 0 };
+const laser = new THREE.Mesh(new THREE.CircleGeometry(7, 24), new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true, opacity: 1, depthWrite: false }));
+laser.rotation.x = -Math.PI / 2; laser.visible = false; scene.add(laser);
+const laserGlow = new THREE.Mesh(new THREE.CircleGeometry(16, 24), new THREE.MeshBasicMaterial({ color: 0xff4040, transparent: true, opacity: 0.25, depthWrite: false }));
+laserGlow.position.z = -0.1; laser.add(laserGlow);
+function clampFloor(x, z) {   // keep the target inside the room (room frame: x' > 0, z' < 0), away from the walls
+  const l = room.worldToLocal(new V(x, Y0, z)); l.x = Math.max(80, Math.min(D - 90, l.x)); l.z = Math.max(-(D - 90), Math.min(-80, l.z));
+  const w = room.localToWorld(l); return [w.x, w.z];
+}
+const ray = new THREE.Raycaster();
+function sendFol(force) {
+  const now = performance.now(); if (!force && now - FOL.sent < 33) return; FOL.sent = now;
+  try { localStorage.setItem(FKEY, JSON.stringify({ from: side, on: FOL.on, tx: FOL.tx, tz: FOL.tz, x: FOL.x, z: FOL.z, yaw: FOL.yaw, amp: FOL.amp, ph: FOL.ph, crouch: FOL.crouch, sit: FOL.sit, jumpY: FOL.jumpY, leapS: FOL.leapS, meowAt: FOL.meowAt, swatAt: FOL.swatAt, ts: Date.now() })); } catch (x) {}
+}
+canvas.addEventListener('pointermove', e => {
+  const r = canvas.getBoundingClientRect(), nd = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  if (typeof flip !== 'undefined') { if (flip.h) nd.x = -nd.x; if (flip.v) nd.y = -nd.y; }   // GHOST: mirrored canvas
+  ray.setFromCamera(nd, cam); const o = ray.ray.origin, dv = ray.ray.direction; if (dv.y >= -1e-3) return;   // pointing above the horizon
+  const k = (Y0 - o.y) / dv.y; [FOL.tx, FOL.tz] = clampFloor(o.x + dv.x * k, o.z + dv.z * k);
+  if (!FOL.on) { FOL.on = true; }   // starts from wherever the show had the cat
+  FOL.lead = true; FOL.mt = Date.now(); sendFol();
+});
+canvas.addEventListener('pointerdown', () => { FOL.on = true; FOL.lead = true; FOL.meowAt = Date.now(); sendFol(true); });   // click = meow
+canvas.addEventListener('dblclick', () => { FOL.lead = true; FOL.swatAt = Date.now(); sendFol(true); });                   // double-click = swat
+addEventListener('storage', e => {
+  if (e.key !== FKEY || !e.newValue) return; let m; try { m = JSON.parse(e.newValue); } catch (x) { return; }
+  if (m.from === side) return;
+  FOL.lead = false; FOL.on = m.on; FOL.tx = m.tx; FOL.tz = m.tz; FOL.rx = m.x; FOL.rz = m.z; FOL.ryaw = m.yaw; FOL.amp = m.amp; FOL.ph = m.ph;
+  FOL.crouch = m.crouch ?? 0; FOL.sit = m.sit ?? 0; FOL.jumpY = m.jumpY ?? 0; FOL.leapS = m.leapS ?? -1; FOL.meowAt = m.meowAt ?? 0; FOL.swatAt = m.swatAt ?? 0;
+});
+addEventListener('keydown', e => { if (e.key.toLowerCase() !== 'f') return; FOL.on = !FOL.on; FOL.lead = true; sendFol(true);
+  const el = document.getElementById('toast'); el.textContent = FOL.on ? '貓跟著滑鼠走（F 回到表演）' : '貓表演 16 秒循環（動滑鼠＝跟著走）';
+  el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0, 2500); });
+const wrapA = a => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+function stepFollow(dt) {
+  if (!FOL.lead && FOL.rx !== undefined) {   // the other screen runs the cat: ease onto its state
+    const k = Math.min(1, dt * 15); FOL.x += (FOL.rx - FOL.x) * k; FOL.z += (FOL.rz - FOL.z) * k; FOL.yaw += wrapA(FOL.ryaw - FOL.yaw) * k; return;
+  }
+  const now = Date.now(), idle = now - FOL.mt, ease1 = (v, to, r) => v + (to - v) * Math.min(1, dt * r);
+  const dx = FOL.tx - FOL.x, dz = FOL.tz - FOL.z, dist = Math.hypot(dx, dz);
+  if (FOL.st === 'leap') {   // the pounce: an arc from where it crouched onto the dot
+    FOL.leapS = Math.min(1, (now - FOL.stT) / 480); const [x0, z0, x1, z1, h] = FOL.lf, v = FOL.leapS;
+    FOL.x = x0 + (x1 - x0) * v; FOL.z = z0 + (z1 - z0) * v; FOL.jumpY = 4 * h * v * (1 - v); FOL.crouch = ease1(FOL.crouch, 0, 12); FOL.amp = 0;
+    if (v >= 1) { FOL.st = 'chase'; FOL.leapS = -1; FOL.jumpY = 0; FOL.stT = now; }
+    if (FOL.lead) sendFol(); return;
+  }
+  if (FOL.st === 'crouch') {   // low, butt wiggle, then jump - unless the dot moves again
+    FOL.crouch = ease1(FOL.crouch, 1, 8); FOL.amp = ease1(FOL.amp, 0, 8);
+    const want = Math.atan2(dx, dz); FOL.yaw = wrapA(FOL.yaw + wrapA(want - FOL.yaw) * Math.min(1, dt * 6));
+    if (FOL.mt > FOL.stT + 150) FOL.st = 'chase';
+    else if (now - FOL.stT > 1000) { const k = Math.max(0, dist - 35) / (dist || 1); FOL.lf = [FOL.x, FOL.z, FOL.x + dx * k, FOL.z + dz * k, 55 + dist * 0.3]; FOL.st = 'leap'; FOL.stT = now; }
+    if (FOL.lead) sendFol(); return;
+  }
+  FOL.crouch = ease1(FOL.crouch, 0, 6);
+  if (FOL.st === 'sit') {
+    FOL.sit = ease1(FOL.sit, 1, 3); FOL.amp = ease1(FOL.amp, 0, 6);
+    if (FOL.mt > FOL.stT && dist > 45) FOL.st = 'chase';
+    if (FOL.lead) sendFol(); return;
+  }
+  FOL.sit = ease1(FOL.sit, 0, 5); if (FOL.sit > 0.25) { if (FOL.lead) sendFol(); return; }   // stand up before walking
+  if (idle > 450 && idle < 4000 && dist > 90 && dist < 300 && now - FOL.stT > 700) { FOL.st = 'crouch'; FOL.stT = now; }
+  else if (idle > 5000 && dist < 50) { FOL.st = 'sit'; FOL.stT = now; }
+  const want = dist > 30 ? Math.atan2(dx, dz) : Math.atan2(st.ex - FOL.x, st.ez - FOL.z);   // arrived: face the viewer
+  const dy = wrapA(want - FOL.yaw); FOL.yaw = wrapA(FOL.yaw + Math.sign(dy) * Math.min(Math.abs(dy), 3.5 * dt));
+  const speed = dist > 260 ? 430 : 240;   // trots when the dot is far
+  const go = dist > 30 && Math.abs(dy) < 0.8 ? Math.min(dist - 20, speed * dt) : 0;
+  FOL.x += Math.sin(FOL.yaw) * go; FOL.z += Math.cos(FOL.yaw) * go;
+  const turning = Math.abs(dy) > 0.06;
+  FOL.amp += ((go > 0 || turning ? 1 : 0) - FOL.amp) * Math.min(1, dt * 6);
+  FOL.ph += go > 0 ? go * (speed > 300 ? 0.032 : 0.045) : turning ? dt * 6 : 0;
+  if (FOL.lead) sendFol();
+}
+// ---------- animation, 16 s loop ----------
+const sm = (a, b, t) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x); };
+const seg = (a, b, t, r = 0.3) => sm(a, a + r, t) * (1 - sm(b - r, b, t));
+const bump = (a, b, t) => { const x = (t - a) / (b - a); return x > 0 && x < 1 ? Math.sin(Math.PI * x) : 0; };
+const eyeW = new V();
+function animate(t) {
+  t = ((t % LOOP) + LOOP) % LOOP;
+  const ZB = -560, ZF = -120, CX = 235;   // world mm: x=235 is well right of the corner edge; ZF puts the front paws on the bottom ledge
+  // 0-1.5 inside, looking around | 1.5-5 walks out to the front edge | 5-12.5 at the edge: watches you, meows, paws at you, blinks
+  // 12.5-13.3 turns | 13.3-15.3 walks back | 15.3-16 turns to face you again
+  let z = ZB, yaw = 0;
+  if (t < 1.5) z = ZB;
+  else if (t < 5) z = ZB + (ZF - ZB) * sm(1.5, 5, t);
+  else if (t < 12.5) z = ZF;
+  else if (t < 13.3) { z = ZF; yaw = Math.PI * sm(12.5, 13.3, t); }
+  else if (t < 15.3) { z = ZF + (ZB - ZF) * sm(13.3, 15.3, t); yaw = Math.PI; }
+  else { z = ZB; yaw = Math.PI + Math.PI * sm(15.3, 16, t); }
+  let cx = CX;
+  { const now = performance.now(), dt = Math.min(0.05, FOL.prev ? (now - FOL.prev) / 1000 : 0); FOL.prev = now;
+    if (FOL.on && isFinite(T0) === false) { stepFollow(dt); cx = FOL.x; z = FOL.z; yaw = FOL.yaw; }
+    else { FOL.x = CX; FOL.z = z; FOL.yaw = yaw; }   // so following starts from where the show had the cat
+    laser.visible = FOL.on && !isFinite(T0); laser.position.set(FOL.tx, Y0 + 0.8, FOL.tz);
+    laserGlow.scale.setScalar(1 + 0.25 * Math.sin(t * 9)); }
+  cat.position.set(cx, Y0 + (FOL.on && !isFinite(T0) ? FOL.jumpY : 0), z); cat.rotation.y = yaw;
+  catFs = farScale(-z) * centerScale(cx); const cs = CAT_BASE * catFs, kb = cs / 0.8;   // rules 1, 3, 4
+  cat.scale.set(cs * RULE.w, cs, cs * RULE.w);
+  blob.position.set(cx - 20 * kb * Math.sin(yaw), Y0 + 0.6, z - 20 * kb * Math.cos(yaw)); blob.scale.set(230 * kb * RULE.w, 330 * kb, 1); blob.rotation.z = yaw;
+  // walk cycle
+  const fo = FOL.on && !isFinite(T0), amp = fo ? FOL.amp : Math.max(seg(1.5, 5, t), seg(12.5, 16, t)), ph = fo ? FOL.ph : t * Math.PI * 2 * 1.5;
+  FL.rotation.x = BR.rotation.x = amp * 0.42 * Math.sin(ph);
+  FR.rotation.x = BL.rotation.x = amp * 0.42 * Math.sin(ph + Math.PI);
+  body.position.y = amp * 4 * Math.abs(Math.sin(ph));
+  const nowMs = Date.now(), lv = fo && FOL.leapS >= 0 ? Math.sin(Math.PI * FOL.leapS) : 0;
+  if (fo) {   // crouch / sit / leap poses
+    body.position.y += -26 * FOL.crouch - 31 * FOL.sit;
+    BL.rotation.x += -1.1 * FOL.sit + 0.7 * lv; BR.rotation.x += -1.1 * FOL.sit + 0.7 * lv;
+    FL.rotation.x += -0.9 * lv + 0.25 * FOL.crouch; FR.rotation.x += -0.9 * lv + 0.25 * FOL.crouch;
+  }
+  // lean in + two meows (7.5-9)
+  const lean = fo ? 0 : seg(7.4, 9.1, t, 0.35), mw = (nowMs - FOL.meowAt) / 1000;
+  const o = fo ? (mw >= 0 && mw < 0.6 ? Math.sin(Math.PI * mw / 0.6) : 0) : Math.max(bump(7.7, 8.25, t), bump(8.4, 8.95, t)) * lean;
+  body.rotation.x = fo ? 0.12 * FOL.crouch - 0.45 * FOL.sit + (FOL.leapS >= 0 ? -0.3 * Math.cos(Math.PI * FOL.leapS) : 0) : 0.1 * lean;
+  head.position.set(0, 218 - 6 * lean, 120 + 22 * lean);
+  mouth.scale.y = 1 + 12 * o; tongue.scale.y = 1 + 6 * o; tongue.position.y = -30 - 4 * o; jaw.position.y = -32 - 13 * o;
+  // paw at the viewer with the right front leg (9.2-11)
+  const sw = (nowMs - FOL.swatAt) / 1000, pt = fo ? sw : t - 9.2, pw = fo ? (sw >= 0 && sw < 1.6 ? seg(0, 1.6, sw, 0.3) : 0) : seg(9.2, 11, t, 0.35);
+  if (pw > 0) FR.rotation.x = -(0.95 + 0.4 * Math.sin(pt * 8)) * pw;
+  body.rotation.z = -0.04 * pw + (fo ? 0.07 * Math.sin(nowMs / 1000 * 26) * FOL.crouch : 0);   // butt wiggle before the pounce
+  // head: looks around inside, then follows the viewer's eye at the edge; a curious tilt at 11.2-12.3
+  eyeW.set(st.ex, st.ey, st.ez);
+  if (fo && FOL.sit < 0.5 && (FOL.crouch > 0.2 || Math.hypot(FOL.tx - FOL.x, FOL.tz - FOL.z) > 60)) eyeW.set(FOL.tx, Y0 + 10, FOL.tz);
+  const d = head.parent.worldToLocal(eyeW.clone()).sub(head.position);
+  const lookYaw = Math.max(-1, Math.min(1, Math.atan2(d.x, d.z))), lookPitch = Math.max(-0.6, Math.min(0.6, -Math.atan2(d.y, Math.hypot(d.x, d.z))));
+  const lw = fo ? 1 : seg(4.6, 12.6, t, 0.5);
+  const idleYaw = 0.55 * Math.sin(t * 1.4) * seg(0, 1.9, t, 0.4) + 0.15 * Math.sin(t * 2.3) * amp;
+  head.rotation.set(lookPitch * lw - 0.05 * amp, lookYaw * lw + idleYaw * (1 - lw), 0.28 * seg(11.2, 12.3, t, 0.3));
+  // blinks and ear twitches
+  const bl = Math.max(bump(6.3, 6.55, t), bump(11.9, 12.15, t), bump(0.8, 1.0, t));
+  lids.forEach(l => { l.visible = bl > 0.05; l.scale.y = 15.5 * Math.max(0.05, bl); });
+  const ef = fo ? -0.3 * FOL.crouch : 0;   // ears flatten a little in the crouch
+  ears[0].rotation.z = -0.32 - 0.25 * bump(3.0, 3.25, t) + 0.25 * o + ef;
+  ears[1].rotation.z = 0.32 + 0.25 * o - ef;
+  // tail: a chain of spheres, swishing
+  let p = new V(0, 150, -138), dir = new V();
+  for (let i = 0; i < tail.length; i++) {
+    const k = i / TN, phi = 1.2 - k * 1.6 * (1 + 0.3 * Math.sin(t * 0.9)), fx = fo ? Math.max(FOL.amp, FOL.crouch) : 0, sx = (0.5 + 0.4 * fx) * Math.sin(t * (2.2 + 3 * fx) - k * 5) * k;   // harder swish while chasing / crouching
+    dir.set(sx, Math.cos(phi), -Math.sin(phi)).normalize();
+    const r = 15 - k * 5; tail[i].position.copy(p); tail[i].scale.setScalar(r); p.addScaledVector(dir, 7.5);
+  }
+}
+animate(0);
+
+
+// The screen lies under a 45° teleprompter glass, so the picture must be mirrored: M = left-right, U = upside down
+// (saved). Room, walls and floor are hidden: only the cat (and the red laser dot) light up, everything black is see-through.
+room.visible = false; blob.visible = false;
+const cam = new THREE.PerspectiveCamera(32, 16 / 9, 10, 20000);
+cam.position.set(0, Y0 + 260, 900); cam.lookAt(0, Y0 + 130, -380);
+st.ex = cam.position.x; st.ey = cam.position.y; st.ez = cam.position.z;   // the cat looks at "you" = the camera
+let cw = 1, ch = 1;
+function resize() { cw = canvas.clientWidth; ch = canvas.clientHeight; renderer.setSize(cw, ch, false); cam.aspect = cw / ch; cam.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+const FLIPKEY = 'ghostFlip';
+const flip = (() => { try { return JSON.parse(localStorage.getItem(FLIPKEY)) || { h: true, v: false }; } catch (x) { return { h: true, v: false }; } })();
+if (q.has('h')) flip.h = q.get('h') === '1'; if (q.has('v')) flip.v = q.get('v') === '1';
+function applyFlip() { canvas.style.transform = `scale(${flip.h ? -1 : 1},${flip.v ? -1 : 1})`; }
+applyFlip();
+addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (k !== 'm' && k !== 'u') return;
+  if (k === 'm') flip.h = !flip.h; else flip.v = !flip.v; applyFlip(); try { localStorage.setItem(FLIPKEY, JSON.stringify(flip)); } catch (x) {}
+  const el = document.getElementById('toast'); el.textContent = '鏡像：左右 ' + (flip.h ? '翻' : '正') + '（M）  上下 ' + (flip.v ? '翻' : '正') + '（U）';
+  el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0, 2500); });
+// the mouse code reads the canvas rect; with a mirrored canvas, mirror the pointer too
+canvas.addEventListener('pointermove', e => { if (!flip.h && !flip.v) return; }, true);
+function seamCut() { return 0; }
+function frame() {
+  const t = isFinite(T0) ? T0 : (Date.now() / 1000) % (LOOP * 1000);
+  animate(t); renderer.render(scene, cam);
+  if (!isFinite(T0)) requestAnimationFrame(frame); else window.__done = true;
+}
+window.renderAt = (t) => { animate(t); renderer.render(scene, cam); };
+requestAnimationFrame(frame);
+setTimeout(() => { const el = document.getElementById('toast'); el.textContent = '幻象貓：動滑鼠＝紅點  點一下＝喵  雙擊＝揮爪  F 表演  M 左右鏡像  U 上下翻';
+  el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0, 6000); }, 800);
+</script>
+</body>
+</html>

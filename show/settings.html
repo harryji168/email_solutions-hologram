@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>搬設定</title>
+<style>body{font:18px/1.7 "Microsoft JhengHei",Arial,sans-serif;background:#111;color:#eee;max-width:720px;margin:6vh auto;padding:0 20px}a.b{display:inline-block;background:#1f6feb;color:#fff;padding:10px 22px;border-radius:8px;text-decoration:none;font-weight:bold}pre{background:#222;color:#cfd;padding:12px;border-radius:8px;white-space:pre-wrap;word-break:break-all;font-size:13px}</style></head>
+<body><h2 id="h"></h2><p id="p"></p><p id="go"></p><pre id="o"></pre>
+<script>
+// Carries the tuned screen positions from the local copy to the GitHub copy. They travel in the #fragment, which is never sent to a server.
+const ONLINE = 'https://harryji168.github.io/email_solutions-hologram/show/settings.html';
+const okKey = k => /^(corner|ghost)\w*$/.test(k), okVal = v => typeof v === 'string' && v.length < 2000 && /^[\w\s{}\[\]":.,+-]*$/.test(v);
+const T = (id, s) => document.getElementById(id).textContent = s;
+const mine = () => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i), v = localStorage.getItem(k); if (okKey(k) && okVal(v)) o[k] = v; } return o; };
+if (location.hash.length > 1) {
+  let n = 0; try { const o = JSON.parse(decodeURIComponent(location.hash.slice(1))); for (const k in o) if (okKey(k) && okVal(o[k])) { localStorage.setItem(k, o[k]); n++; } } catch (e) {}
+  T('h', n ? '設定已搬過來（' + n + ' 項）' : '連結裡沒有設定'); T('p', '這個瀏覽器以後打開這裡的頁面，都會用這些設定。');
+  const a = document.createElement('a'); a.className = 'b'; a.href = './'; a.textContent = '回到選單'; document.getElementById('go').append(a); history.replaceState(null, '', location.pathname);
+} else {
+  const o = mine(), n = Object.keys(o).length; T('h', '把這裡的設定搬到 GitHub 版'); T('p', n ? '找到 ' + n + ' 項設定。按下面的按鈕，GitHub 版就會用同樣的位置和角度。' : '這個瀏覽器在這個網址還沒有設定。');
+  if (n) { const a = document.createElement('a'); a.className = 'b'; a.href = ONLINE + '#' + encodeURIComponent(JSON.stringify(o)); a.textContent = '搬到 GitHub 版'; document.getElementById('go').append(a); }
+}
+T('o', JSON.stringify(mine(), null, 1));
+</script></body></html>

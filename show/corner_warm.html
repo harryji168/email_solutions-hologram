@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<title>Corner warm</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="toast" style="position:fixed;left:50%;top:2vh;transform:translateX(-50%);background:rgba(0,0,0,.7);color:#fff;font:bold 1.6vw Arial,sans-serif;padding:.6vh 1.5vw;border-radius:8px;opacity:0;transition:opacity .4s;pointer-events:none;white-space:nowrap"></div>
+<script>
+// Two monitors back to back as an outward 90-degree corner. Units: mm. Corner edge = x=0,z=0; desk = y=0; viewer on +z.
+
+const CAL = { L: { w: 628, b: 100, g: 3 }, R: { w: 651, b: 90, g: 3 } };
+const q = new URLSearchParams(location.search);
+const side = q.get('side') === 'R' ? 'R' : 'L';
+const num = (k, d) => { const v = parseFloat(q.get(k)); return isFinite(v) ? v : d; };
+const st = { w: num('w', CAL[side].w), b: num('b', CAL[side].b), g: num('g', CAL[side].g), ex: num('ex', 0), ey: num('ey', 300), ez: num('ez', 850) };
+const EYEKEY = 'cornerWarmEye' + side;
+try { const e = JSON.parse(localStorage.getItem(EYEKEY) || 'null'); if (e && !q.has('ey')) { st.ey = e.ey; st.ez = e.ez; } } catch (x) {}
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(), step = e.shiftKey ? 50 : 10;
+  if (k === 'w') st.ey += step; else if (k === 's') st.ey = Math.max(50, st.ey - step);
+  else if (k === 'e') st.ez += step; else if (k === 'q') st.ez = Math.max(200, st.ez - step);
+  else if (k === 'r') { st.ey = num('ey', 300); st.ez = num('ez', 850); }   // reset the eye
+  else return;
+  try { localStorage.setItem(EYEKEY, JSON.stringify({ ey: st.ey, ez: st.ez })); } catch (x) {}
+  const el = document.getElementById('toast'); el.textContent = (side === 'R' ? '右屏' : '左屏') + '  眼高 ' + st.ey + ' mm (W/S)   離轉角 ' + st.ez + ' mm (Q/E)   R＝重設   兩屏要一樣';
+  el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0, 2500);
+});
+const LOOP = 16;
+const T0 = num('t', NaN);                       // fixed time (for recording a frame); otherwise the shared clock
+
+const V = THREE.Vector3;
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(1);
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x050302);
+
+// ---------- textures drawn in code ----------
+function canvasTex(w, h, draw, rep) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); } t.anisotropy = 8; return t; }
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const soot = canvasTex(1024, 512, (x, w, h) => {
+  const g = x.createLinearGradient(0, h, 0, 0);                 // hot near the floor, black at the top
+  g.addColorStop(0, '#b4521a'); g.addColorStop(0.3, '#6a2a0e'); g.addColorStop(0.7, '#2a1208'); g.addColorStop(1, '#0c0604');
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  for (let k = 0; k < 260; k++) { const r = 20 + rnd() * 90, cx = rnd() * w, cy = rnd() * h;   // soft soot clouds
+    const q = x.createRadialGradient(cx, cy, 0, cx, cy, r); q.addColorStop(0, `rgba(0,0,0,${0.05 + rnd() * 0.12})`); q.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = q; x.fillRect(cx - r, cy - r, r * 2, r * 2); }
+  for (const [x0, dir] of [[0, 1], [w, -1]]) { const q = x.createLinearGradient(x0, 0, x0 + dir * 180, 0); q.addColorStop(0, 'rgba(0,0,0,.55)'); q.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = q; x.fillRect(0, 0, w, h); }
+  const top = x.createLinearGradient(0, 0, 0, 120); top.addColorStop(0, 'rgba(0,0,0,.6)'); top.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = top; x.fillRect(0, 0, w, h);
+  const bot = x.createLinearGradient(0, h, 0, h - 60); bot.addColorStop(0, 'rgba(0,0,0,.45)'); bot.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = bot; x.fillRect(0, 0, w, h);
+});
+const skinTex = canvasTex(512, 256, (x, w, h) => {              // sweet potato skin: mottled purple-red, darker streaks, charred spots
+  x.fillStyle = '#6a1e2c'; x.fillRect(0, 0, w, h);
+  for (let k = 0; k < 500; k++) { const r = 4 + rnd() * 30; x.fillStyle = `hsla(${345 + rnd() * 20},${40 + rnd() * 30}%,${18 + rnd() * 22}%,.35)`; x.beginPath(); x.ellipse(rnd() * w, rnd() * h, r * 2, r * 0.6, 0, 0, 7); x.fill(); }
+  for (let k = 0; k < 70; k++) { x.strokeStyle = `rgba(30,5,8,${0.3 + rnd() * 0.4})`; x.lineWidth = 1 + rnd() * 2; x.beginPath(); const y = rnd() * h; x.moveTo(rnd() * w, y); x.lineTo(rnd() * w, y + (rnd() - 0.5) * 20); x.stroke(); }
+  for (let k = 0; k < 25; k++) { const r = 6 + rnd() * 18, cx = rnd() * w, cy = rnd() * h; const q = x.createRadialGradient(cx, cy, 0, cx, cy, r); q.addColorStop(0, 'rgba(10,3,2,.9)'); q.addColorStop(1, 'rgba(10,3,2,0)'); x.fillStyle = q; x.fillRect(cx - r, cy - r, r * 2, r * 2); }
+});
+skinTex.center.set(0.5, 0.5); skinTex.rotation = Math.PI / 2;     // streaks along the potato's length (lathe u = around)
+const fleshTex = canvasTex(256, 256, (x, w, h) => {             // broken face: molten gold centre, deeper orange rim
+  const q = x.createRadialGradient(128, 128, 0, 128, 128, 128); q.addColorStop(0, '#ffd66a'); q.addColorStop(0.4, '#ffa424'); q.addColorStop(0.75, '#f0600c'); q.addColorStop(1, '#8a2406');
+  x.fillStyle = q; x.fillRect(0, 0, w, h);
+  for (let k = 0; k < 160; k++) { x.fillStyle = `rgba(255,${120 + rnd() * 100},20,${rnd() * 0.35})`; x.beginPath(); x.arc(rnd() * w, rnd() * h, 2 + rnd() * 8, 0, 7); x.fill(); }
+});
+const coalTex = canvasTex(256, 256, (x, w, h) => {              // glowing cracks for the coals' emissive map
+  x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
+  for (let k = 0; k < 60; k++) { x.strokeStyle = `rgba(255,${120 + rnd() * 100},40,${0.5 + rnd() * 0.5})`; x.lineWidth = 1 + rnd() * 3; x.beginPath(); let px = rnd() * w, py = rnd() * h; x.moveTo(px, py);
+    for (let j = 0; j < 5; j++) { px += (rnd() - 0.5) * 60; py += (rnd() - 0.5) * 60; x.lineTo(px, py); } x.stroke(); }
+});
+const glowTex = canvasTex(256, 256, (x, w, h) => { const q = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+  q.addColorStop(0, 'rgba(255,170,80,.9)'); q.addColorStop(0.3, 'rgba(255,110,30,.35)'); q.addColorStop(1, 'rgba(255,80,10,0)'); x.fillStyle = q; x.fillRect(0, 0, w, h); });
+const ash = canvasTex(256, 256, (x, w, h) => { x.fillStyle = '#231813'; x.fillRect(0, 0, w, h);
+  for (let k = 0; k < 900; k++) { x.fillStyle = `rgba(${90 + rnd() * 60},${70 + rnd() * 40},${60 + rnd() * 30},${rnd() * 0.25})`; x.fillRect(rnd() * w, rnd() * h, 3, 3); } }, [4, 4]);
+const soft = canvasTex(64, 64, (x, w, h) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+// ---------- the oven behind the screens (local frame: x' along the right screen, -z' along the left screen) ----------
+const room = new THREE.Group(); room.rotation.y = Math.PI / 4; scene.add(room);
+const D = 650, Y0 = 95, Y1 = 330, RISE = 52, YC = Y1 + RISE + 6;   // YC: the inside is tall enough for the band's raised corner end          // the box: 650 x 650 mm in plan, its two open front faces are the screens
+const wallMat = new THREE.MeshStandardMaterial({ map: soot, roughness: 0.92, side: THREE.DoubleSide });
+const wA = new THREE.Mesh(new THREE.PlaneGeometry(D, YC - Y0), wallMat); wA.position.set(D, (Y0 + YC) / 2, -D / 2); wA.rotation.y = -Math.PI / 2; room.add(wA);
+const wB = new THREE.Mesh(new THREE.PlaneGeometry(D, YC - Y0), wallMat); wB.position.set(D / 2, (Y0 + YC) / 2, -D); room.add(wB);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(D, D), new THREE.MeshStandardMaterial({ map: ash, roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.position.set(D / 2, Y0, -D / 2); room.add(floor);
+const ceil = new THREE.Mesh(new THREE.PlaneGeometry(D, D), new THREE.MeshStandardMaterial({ color: 0x0a0605, roughness: 1 })); ceil.rotation.x = Math.PI / 2; ceil.position.set(D / 2, YC, -D / 2); room.add(ceil);
+const C = new V(380, 0, -380);                                   // middle of the fire, behind the potato (local)
+// coal bed at the back
+const coals = [];
+const coalBed = new THREE.Mesh(new THREE.CylinderGeometry(230, 250, 26, 40), new THREE.MeshStandardMaterial({ color: 0x140c08, roughness: 1 }));
+coalBed.position.set(C.x, Y0 + 13, C.z); room.add(coalBed);
+for (let i = 0; i < 90; i++) {
+  const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 215, s = 14 + rnd() * 18;
+  const m = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), new THREE.MeshStandardMaterial({ color: 0x0a0605, emissive: 0xff5a14, emissiveMap: coalTex, emissiveIntensity: 0.6, roughness: 0.95 }));
+  m.position.set(C.x + Math.cos(a) * r, Y0 + 26 + rnd() * 8, C.z + Math.sin(a) * r); m.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
+  m.userData.ph = rnd() * 10; coals.push(m); room.add(m);
+}
+
+// ---------- ONE giant sweet potato lying across both screens, cracking open along the top (like the Nanjing screen) ----------
+const skin = new THREE.MeshStandardMaterial({ map: skinTex, bumpMap: skinTex, bumpScale: 1.5, roughness: 0.55, emissive: 0x2a0600, emissiveIntensity: 0.5, side: THREE.DoubleSide });
+const flesh = new THREE.MeshStandardMaterial({ map: fleshTex, emissive: 0xffffff, emissiveMap: fleshTex, emissiveIntensity: 1.0, roughness: 0.5 });
+const LEN = 320, RAD = 72, NU = 72, NP = 56, NF = 24;          // length, radius, rings, skin segments, flesh segments
+const prof = (u) => RAD * Math.pow(Math.sin(Math.PI * u), 0.62) * (0.86 + 0.28 * u) * (1 + 0.05 * Math.sin(u * 13) + 0.03 * Math.sin(u * 31));
+const win = (u) => (u < 0.1 || u > 0.9) ? 0 : Math.pow(Math.sin(Math.PI * (u - 0.1) / 0.8), 0.6);       // the crack runs along the middle 80 %
+const jag = (u) => 1 + 0.16 * Math.sin(u * 37.3) + 0.11 * Math.sin(u * 91.7 + 1) + 0.08 * Math.sin(u * 173.1 + 2) + 0.06 * Math.sin(u * 251.9 + 4);                        // torn, uneven edge
+const CEN = 0.95;                                                // crack centre: between the top (pi/2) and the front (0)
+function grid(nu, np) {                                          // indexed (nu+1) x (np+1) surface
+  const g = new THREE.BufferGeometry(), n = (nu + 1) * (np + 1);
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  const idx = []; for (let i = 0; i < nu; i++) for (let j = 0; j < np; j++) { const a = i * (np + 1) + j, b = a + np + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  g.setIndex(idx); return g;
+}
+const skinGeo = grid(NU, NP), fleshGeo = grid(NU, NF);
+const big = new THREE.Group(); scene.add(big);                   // world space: axis along world x, so it lies across the corner
+big.add(new THREE.Mesh(skinGeo, skin), new THREE.Mesh(fleshGeo, flesh));
+function shapePotato(gap, t) {
+  const sp = skinGeo.attributes.position.array, su = skinGeo.attributes.uv.array, fp = fleshGeo.attributes.position.array, fu = fleshGeo.attributes.uv.array;
+  for (let i = 0; i <= NU; i++) {
+    const u = i / NU, x = (u - 0.5) * LEN, r = prof(u), g = gap * win(u) * jag(u);
+    for (let j = 0; j <= NP; j++) {                               // skin: everything outside the crack
+      const ph = CEN + g / 2 + (2 * Math.PI - g) * j / NP, k = (i * (NP + 1) + j);
+      sp[k * 3] = x; sp[k * 3 + 1] = Math.sin(ph) * r; sp[k * 3 + 2] = Math.cos(ph) * r; su[k * 2] = (ph - CEN) / (2 * Math.PI); su[k * 2 + 1] = u;   // uv from the real angle, so the skin never shears
+    }
+    for (let j = 0; j <= NF; j++) {                               // flesh: bulges out of the crack, lumpy
+      const v = j / NF, ph = CEN - g / 2 + g * v, k = (i * (NF + 1) + j);
+      const lump = 1 + 0.035 * Math.sin(u * 60 + v * 9 + t * 0.8) * Math.sin(v * 7 + u * 23);
+      const rf = r * (0.9 + 0.16 * (gap / 1.3) * win(u) * Math.sin(Math.PI * v)) * lump;
+      fp[k * 3] = x; fp[k * 3 + 1] = Math.sin(ph) * rf; fp[k * 3 + 2] = Math.cos(ph) * rf; fu[k * 2] = v; fu[k * 2 + 1] = u;
+    }
+  }
+  for (const g of [skinGeo, fleshGeo]) { g.attributes.position.needsUpdate = true; g.attributes.uv.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); }
+}
+// a point on the crack, in world space (for flames, steam, light)
+const crackPt = (u, out) => { const r = prof(u) * (out || 1.0); return big.localToWorld(new V((u - 0.5) * LEN, Math.sin(CEN) * r, Math.cos(CEN) * r)); };
+
+// lights
+scene.add(new THREE.AmbientLight(0x2a1208, 0.3));
+const fire = new THREE.PointLight(0xff5a14, 3.0, 1300, 1.3); fire.position.set(C.x, Y0 + 120, C.z); room.add(fire);
+const lava = new THREE.PointLight(0xff9a3a, 0.0, 380, 1.6); scene.add(lava);
+const key = new THREE.DirectionalLight(0xffe2c4, 1.0);
+const warmFront = new THREE.PointLight(0xff8a4a, 0.9, 1400, 1.0); warmFront.position.set(0, 230, 450); scene.add(warmFront);   // fire-light on the potato's face
+key.position.set(0, 1500, 700); key.target.position.set(0, 150, -150); scene.add(key, key.target);
+scene.add(new THREE.HemisphereLight(0xffe6d2, 0x4a2a1c, 0.55));   // daylight on the pale brick frame, like the street photos
+key.castShadow = false; key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -1200, right: 1200, top: 1200, bottom: -1200, near: 100, far: 4000 }); key.shadow.bias = -0.0005; key.shadow.normalBias = 2;
+fire.castShadow = true; fire.shadow.mapSize.set(1024, 1024); fire.shadow.camera.near = 5; fire.shadow.camera.far = 2500; fire.shadow.bias = -0.003;
+
+// the box frame, built of bricks that stand out IN FRONT of the screens (like the Nanjing billboard), plus a top ledge
+function brickTex(rx, ry) { const t = brickFace.clone(); t.needsUpdate = true; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); return t; }
+const brickFace = canvasTex(512, 256, (x, w, h) => {
+  x.fillStyle = '#b8765a'; x.fillRect(0, 0, w, h);               // mortar: light, close to the brick colour
+  const bh = 64, bw = 128;
+  for (let r = 0; r < h / bh; r++) for (let c = -1; c < w / bw + 1; c++) {
+    const ox = (r % 2) * bw / 2, X = c * bw + ox + 3, Y = r * bh + 3, W = bw - 6, H = bh - 6;
+    const L = 62 + rnd() * 10;
+    const g = x.createLinearGradient(0, Y, 0, Y + H);                // soft rounded block: lighter top, darker bottom edge
+    g.addColorStop(0, `hsl(${16 + rnd() * 8},${48 + rnd() * 12}%,${L + 6}%)`); g.addColorStop(0.5, `hsl(${16 + rnd() * 6},${50 + rnd() * 10}%,${L}%)`); g.addColorStop(1, `hsl(14,45%,${L - 12}%)`);
+    x.fillStyle = g; x.fillRect(X, Y, W, H);
+    for (let k = 0; k < 40; k++) { x.fillStyle = `rgba(${rnd() < 0.5 ? '255,235,220' : '120,60,40'},${rnd() * 0.12})`; x.fillRect(X + rnd() * (W - 6), Y + rnd() * (H - 6), 3 + rnd() * 5, 3 + rnd() * 5); }
+  } });
+const BR = 190, BRH = 64;                                         // one block 190 x 64 mm (the texture holds 4 x 4 blocks)
+function bar(x0, x1, y0, y1, z0, z1) {
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+  const m = (u, v) => new THREE.MeshStandardMaterial({ map: brickTex(u / (BR * 4), v / (BRH * 4)), roughness: 0.9 });
+  const mats = [m(dz, dy), m(dz, dy), m(dx, dz), m(dx, dz), m(dx, dy), m(dx, dy)];     // +x -x +y -y +z -z faces
+  const b = new THREE.Mesh(new THREE.BoxGeometry(dx, dy, dz), mats); b.position.set(x0 + dx / 2, y0 + dy / 2, z0 + dz / 2); room.add(b); return b;
+}
+const T = 58, THK = 95, OUT = 20;                                 // sill height above Y0, wall thickness, how far the face stands in front of the screen
+// Pieces are cut so the two faces never overlap at the corner (overlapping faces flicker); the right face's piece owns the corner block.
+// bottom sill
+const flickMats = [];   // brick faces that catch the fire's flicker
+{ const r = bar(-OUT, D + 20, Y0 - 40, Y0 + T, -THK, OUT), l = bar(-OUT, THK, Y0 - 40, Y0 + T, -D - 20, -THK);
+  for (const m of [r.material[2], l.material[2]]) { m.color.setRGB(0.15, 0.11, 0.09); m.emissive.setHex(0xff5a14); flickMats.push(m); }   // top
+  r.material[4].color.setRGB(0.27, 0.2, 0.17); l.material[1].color.setRGB(0.27, 0.2, 0.17); r.material[1].color.setRGB(0.27, 0.2, 0.17); }   // r's -x face = the corner end, seen on the LEFT screen (was the bright patch)                              // front
+// top band: thick and level; its underside (soffit) shows from an eye below it and glows from the fire
+const TB = 32;
+const TO = 70;
+{ const wr = bar(THK, D + 300, YC, 900, -THK - 30, -THK), wl = bar(THK, THK + 30, YC, 900, -D - 300, -THK - 30);   // set back behind the band, above the box
+  for (const m of [...wr.material, ...wl.material]) m.color.setRGB(0.2, 0.15, 0.13); }
+
+// Built as subdivided boxes whose top vertices are lifted, so the two faces meet with no step, gap or tilted underside.
+function band(x0, x1, z0, z1) {
+  const m = bar(x0, x1, Y1, Y1 + TB, z0, z1), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, Lb = D + 20 - THK;
+  m.geometry.dispose(); m.geometry = new THREE.BoxGeometry(x1 - x0, TB, z1 - z0, 48, 1, 48);
+  const p = m.geometry.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const s = Math.max(cx + p.getX(i), -(cz + p.getZ(i)), THK);            // distance along the face from the corner
+    p.setY(i, p.getY(i) + RISE * (1 - Math.min(1, (s - THK) / Lb)));
+  }
+  p.needsUpdate = true; m.geometry.computeVertexNormals();
+  m.material[3].color.setRGB(0.07, 0.045, 0.035);                                // underside, deep shade
+  m.material[4].color.setRGB(0.48, 0.38, 0.33); m.material[1].color.setRGB(0.48, 0.38, 0.33);   // fronts
+  return m;
+}
+band(-TO, D + 20, -THK, TO);  band(-TO, THK, -D - 20, -THK);
+// shadow the band throws into the box (photo: dark under the top edge), drawn as a soft dark band on the back walls
+{ const sc = document.createElement('canvas'); sc.width = 8; sc.height = 256; const g = sc.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, 'rgba(4,1,0,1)'); gr.addColorStop(0.55, 'rgba(4,1,0,0.85)'); gr.addColorStop(1, 'rgba(8,3,1,0)'); g.fillStyle = gr; g.fillRect(0, 0, 8, 256);
+  const tx = new THREE.CanvasTexture(sc), SH = 300, sm = new THREE.MeshBasicMaterial({ map: tx, transparent: true, depthWrite: false });
+  const a = new THREE.Mesh(new THREE.PlaneGeometry(D, SH), sm); a.position.set(D - 1, YC - SH / 2, -D / 2); a.rotation.y = -Math.PI / 2; a.renderOrder = -1; room.add(a);
+  const b = new THREE.Mesh(new THREE.PlaneGeometry(D, SH), sm); b.position.set(D / 2, YC - SH / 2, -D + 1); b.renderOrder = -1; room.add(b); }
+// outer sides: a deep brick reveal (the wall's thickness) like the photos
+const SW = 45;
+{ const r = bar(D - SW, D + 20, Y0 - 40, Y1 + 20, -THK, OUT), l = bar(-OUT, THK, Y0 - 40, Y1 + 20, -D - 20, -D + SW);
+
+  r.material[1].color.setRGB(0.26, 0.19, 0.16); l.material[4].color.setRGB(0.26, 0.19, 0.16);
+  for (const m of [r.material[1], l.material[4]]) { m.emissive.setHex(0xff5a14); flickMats.push(m); }
+  const ao = (flip) => { const c = document.createElement('canvas'); c.width = 256; c.height = 8; const g = c.getContext('2d'), gr = g.createLinearGradient(flip ? 256 : 0, 0, flip ? 0 : 256, 0);
+    gr.addColorStop(0, 'rgba(4,1,0,0.95)'); gr.addColorStop(0.35, 'rgba(4,1,0,0.55)'); gr.addColorStop(1, 'rgba(4,1,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 256, 8);
+    return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }); };
+  const H = Y1 + 20 - (Y0 - 40), cyS = (Y1 + 20 + Y0 - 40) / 2, dS = THK + OUT;
+  const sr = new THREE.Mesh(new THREE.PlaneGeometry(dS, H), ao(false)); sr.position.set(D - SW - 0.6, cyS, (OUT - THK) / 2); sr.rotation.y = -Math.PI / 2; room.add(sr);
+  const sl = new THREE.Mesh(new THREE.PlaneGeometry(dS, H), ao(true)); sl.position.set((THK - OUT) / 2, cyS, -D + SW + 0.6); room.add(sl);
+  for (const m of [...r.material, ...l.material]) if (m.color.r === 1) m.color.setRGB(0.4, 0.31, 0.27); }
+
+// warm light from the fire spilling onto the front of the bricks
+const spill = new THREE.PointLight(0xff8a3a, 0.9, 700, 1.5); spill.position.set(120, 250, -120); room.add(spill);
+
+// glow halos (fake bloom): flat planes that face the viewer's eye
+function halo(size, parent) { const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+  parent.add(m); return m; }
+const eyeW = new V(st.ex, st.ey, st.ez);
+const fireHalo = halo(560, scene), crackHalos = [0.3, 0.5, 0.7].map(() => halo(200, scene));
+// flames, sparks and steam (world-space particles)
+function cloud(n, size, color, blend) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  const m = new THREE.PointsMaterial({ size, map: soft, color, transparent: true, depthWrite: false, blending: blend, opacity: 1 });
+  const p = new THREE.Points(g, m); scene.add(p); return p;
+}
+const NFL = 320, flames = cloud(NFL, 34, 0xff9a30, THREE.AdditiveBlending);
+const FL = Array.from({ length: NFL }, () => ({ u: 0.15 + rnd() * 0.7, ph: rnd(), sp: 0.9 + rnd() * 0.8, sw: rnd() * 6 }));
+const NE = 220, sparks = cloud(NE, 8, 0xffc060, THREE.AdditiveBlending);
+const EM = Array.from({ length: NE }, () => ({ u: rnd(), ph: rnd(), sp: 0.25 + rnd() * 0.45, dx: (rnd() - 0.5) * 300, dz: 80 + rnd() * 400 }));
+const NS = 140, steam = cloud(NS, 90, 0xfff3e6, THREE.NormalBlending);
+const SM = Array.from({ length: NS }, () => ({ u: 0.2 + rnd() * 0.6, ph: rnd(), sp: 0.5 + rnd() * 0.5, dx: (rnd() - 0.5) * 80 }));
+
+const ease = (u) => u < 0 ? 0 : u > 1 ? 1 : u * u * (3 - 2 * u);
+function animate(t) {
+  const fl = 0.85 + 0.15 * Math.sin(t * 13.1) * Math.sin(t * 7.3 + 1) + 0.05 * Math.sin(t * 31);
+  fire.intensity = 3.0 * fl;
+  for (const m of flickMats) m.emissiveIntensity = 0.015 + 0.03 * fl;
+  for (const c of coals) c.material.emissiveIntensity = 0.3 + 1.2 * (0.5 + 0.5 * Math.sin(t * 2.2 + c.userData.ph * 3));
+  // 0-2.5 whole, back in the box; 2.5-5.5 pushes out over the sill while it cracks open; 5.5-12 open, flames + steam; 12-14.5 closes and goes back
+  const k = t % LOOP;
+  const out = k < 2.5 ? 0 : k < 5.5 ? ease((k - 2.5) / 3) : k < 12 ? 1 : 1 - ease((k - 12) / 2.5);
+  const open = k < 3 ? 0 : k < 5.5 ? ease((k - 3) / 2.5) : k < 12 ? 1 : 1 - ease((k - 12) / 2);
+  big.position.set(0, Y0 + T + RAD + 2 + 3 * Math.sin(t * 1.7), -150 + 150 * out);   // open: its middle sits on the corner edge, so it is not drawn folded across the seam   // rests on the bottom sill
+  big.rotation.set(0.04 * Math.sin(t * 0.7), 0.1 + 0.03 * Math.sin(t * 0.5), 0.04);
+  const br = 1 + 0.012 * Math.sin(t * 2.3) * open; big.scale.set(1, br, br);
+  shapePotato(1.3 * open, t);
+  big.updateMatrixWorld(true); room.updateMatrixWorld();
+  flesh.emissiveIntensity = (0.45 + 0.5 * open) * (0.9 + 0.1 * fl);
+  lava.position.copy(crackPt(0.5, 1.6)); lava.intensity = 1.2 * open * fl;
+  fireHalo.position.copy(room.localToWorld(new V(C.x + 40, Y0 + 150, C.z - 40)));   // small and deep enough to stay inside the box fireHalo.material.opacity = 0.75 * fl;
+  [0.3, 0.5, 0.7].forEach((u, i) => { crackHalos[i].position.copy(crackPt(u, 1.15)); crackHalos[i].material.opacity = 0.55 * open * (0.85 + 0.15 * Math.sin(t * 9 + i)); });
+  eyeW.set(st.ex, st.ey, st.ez); for (const h of [fireHalo, ...crackHalos]) h.lookAt(eyeW);
+  // flames lick up out of the crack
+  const fp = flames.geometry.attributes.position.array;
+  FL.forEach((f, i) => { const a = (t * f.sp + f.ph) % 1, base = crackPt(f.u, 1.02);
+    fp[i * 3] = base.x + Math.sin(t * 3 + f.sw) * 10 * a; fp[i * 3 + 1] = base.y + a * 150 * (0.5 + 0.5 * win(f.u)); fp[i * 3 + 2] = base.z + a * 25;
+    if (open < 0.2) fp[i * 3 + 1] = -9999; });
+  flames.geometry.attributes.position.needsUpdate = true; flames.material.opacity = 0.55 * open; flames.material.size = 34 * (0.8 + 0.2 * fl);
+  // sparks fly up and out toward the viewer
+  const ep = sparks.geometry.attributes.position.array;
+  EM.forEach((e, i) => { const a = (t * e.sp + e.ph) % 1, base = crackPt(0.15 + e.u * 0.7, 1.05);
+    ep[i * 3] = base.x + e.dx * a; ep[i * 3 + 1] = base.y + a * 150 - a * a * 90; ep[i * 3 + 2] = base.z + e.dz * a; });
+  sparks.geometry.attributes.position.needsUpdate = true; sparks.material.opacity = 0.1 + 0.6 * open;
+  // steam rises and drifts toward the viewer
+  const sp = steam.geometry.attributes.position.array;
+  SM.forEach((s, i) => { const a = (t * s.sp * 0.4 + s.ph) % 1, base = crackPt(s.u, 1.1);
+    sp[i * 3] = base.x + s.dx * a; sp[i * 3 + 1] = base.y + 20 + a * 110; sp[i * 3 + 2] = base.z + a * 160; });
+  steam.geometry.attributes.position.needsUpdate = true; steam.material.opacity = 0.35 * open;
+}
+shapePotato(0, 0);
+
+scene.traverse(o => { if (o.isMesh && (Array.isArray(o.material) || o.material.blending !== THREE.AdditiveBlending)) { o.castShadow = true; o.receiveShadow = true; } });
+[wA, wB, floor, ceil].forEach(m => m.castShadow = false);
+
+// ---------- this screen's off-axis camera ----------
+const cam = new THREE.PerspectiveCamera(); cam.matrixAutoUpdate = false;
+function aim(pa, pb, pc, pe) {
+  const vr = pb.clone().sub(pa).normalize(), vu = pc.clone().sub(pa).normalize(), vn = new V().crossVectors(vr, vu).normalize();
+  const va = pa.clone().sub(pe), vb = pb.clone().sub(pe), vc = pc.clone().sub(pe), d = -va.dot(vn), n = 10, f = 20000;
+  cam.projectionMatrix.makePerspective(vr.dot(va) * n / d, vr.dot(vb) * n / d, vu.dot(vc) * n / d, vu.dot(va) * n / d, n, f);
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  cam.matrix.makeBasis(vr, vu, vn).setPosition(pe); cam.matrixWorld.copy(cam.matrix); cam.matrixWorldInverse.copy(cam.matrix).invert();
+}
+let cw = 1, ch = 1;
+function resize() { cw = canvas.clientWidth; ch = canvas.clientHeight; renderer.setSize(cw, ch, false); }
+addEventListener('resize', resize); resize();
+function face() {
+  const s = Math.SQRT1_2, H = st.w * ch / cw;
+  const dir = side === 'R' ? new V(s, 0, -s) : new V(-s, 0, -s);
+  const near = dir.clone().multiplyScalar(st.g).setY(st.b), far = dir.clone().multiplyScalar(st.g + st.w).setY(st.b);
+  return side === 'R' ? [near, far, near.clone().setY(st.b + H)] : [far, near, far.clone().setY(st.b + H)];
+}
+function frame() {
+  const t = isFinite(T0) ? T0 : (Date.now() / 1000) % (LOOP * 1000);
+  animate(t);
+  const [pa, pb, pc] = face(); aim(pa, pb, pc, new V(st.ex, st.ey, st.ez));
+  renderer.render(scene, cam);
+  if (!isFinite(T0)) requestAnimationFrame(frame); else window.__done = true;
+}
+window.renderAt = (t) => { animate(t); const [pa, pb, pc] = face(); aim(pa, pb, pc, new V(st.ex, st.ey, st.ez)); renderer.render(scene, cam); };
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
