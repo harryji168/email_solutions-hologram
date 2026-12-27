@@ -20,7 +20,14 @@
 <canvas id="c" role="img" aria-label="Taipei 101 stands on a round platform in front of a night skyline, with fireworks bursting out toward you"></canvas>
 <div id="hint">Tap to start tilt and full screen · Drag to look around · Double-tap to re-centre</div>
 <button id="cam" type="button">鏡頭追蹤</button>
-<script type="module">import { HeadTracker } from '../lib/headtrack.js'; window.HeadTracker = HeadTracker;</script>
+<script type="module">
+// diagnostics panel shows from the start, so a problem before tracking begins is visible too
+import('../lib/headtrack.js?v=2').then(m => { window.HeadTracker = m.HeadTracker;
+  m.showDiagnostics(() => window.__ht, () => ['按鈕：按了 ' + (window.__taps || 0) + ' 次', ...(window.__diagExtra ? window.__diagExtra() : [])]);
+}).catch(e => { window.HeadTrackerError = String(e && e.message || e);
+  const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;background:#400;color:#fff;font:13px monospace;padding:8px;border-radius:8px;max-width:80vw';
+  d.textContent = '追蹤程式載入失敗：' + window.HeadTrackerError + ' · 瀏覽器：' + navigator.userAgent; document.body.appendChild(d); });
+</script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
@@ -244,11 +251,14 @@ requestAnimationFrame(frame);
 let ht = null, camMix = 0;
 const camBtn = document.getElementById('cam');
 camBtn.addEventListener('click', async () => {
+  window.__taps = (window.__taps || 0) + 1;
   if (ht) { ht.stop(); ht = null; camBtn.classList.remove('on'); camBtn.textContent = '鏡頭追蹤'; showHint('鏡頭追蹤已關閉'); return; }
-  if (!window.HeadTracker) { showHint('追蹤程式還在載入，請稍等再按'); return; }
+  if (!window.HeadTracker) { showHint(window.HeadTrackerError ? '追蹤程式載入失敗：' + window.HeadTrackerError : '追蹤程式還在載入，請稍等再按'); return; }
   camBtn.textContent = '開啟中…';
   try {
-    ht = new HeadTracker(); window.__ht = ht; await ht.start();   // __ht is read by the automated tests
+    ht = new HeadTracker(); window.__ht = ht;   // __ht is read by the automated tests
+    window.__diagExtra = () => [`畫面視點：x ${eye.x.toFixed(0)} y ${eye.y.toFixed(0)} z ${eye.z.toFixed(0)} · 追蹤比重 ${camMix.toFixed(2)}`];
+    await ht.start();
     camBtn.classList.add('on'); camBtn.textContent = '關閉追蹤';
     showHint('看着屏幕中間，手機不動，左右上下移動你的頭 · 雙擊重新定中心');
   } catch (e) {

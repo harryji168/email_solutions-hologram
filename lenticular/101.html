@@ -40,7 +40,14 @@
   <button id="mode" type="button"></button><button id="swap" type="button" class="alt">交換左右眼</button><button id="close" type="button" class="alt">關閉設定</button>
   <p><a href="barrier.html" style="color:#35e0ff">打開光柵膜列印頁 →</a></p>
 </div>
-<script type="module">import { HeadTracker } from '../lib/headtrack.js'; window.HeadTracker = HeadTracker;</script>
+<script type="module">
+// diagnostics panel shows from the start, so a problem before tracking begins is visible too
+import('../lib/headtrack.js?v=2').then(m => { window.HeadTracker = m.HeadTracker;
+  m.showDiagnostics(() => window.__ht, () => ['按鈕：按了 ' + (window.__taps || 0) + ' 次', ...(window.__diagExtra ? window.__diagExtra() : [])]);
+}).catch(e => { window.HeadTrackerError = String(e && e.message || e);
+  const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;background:#400;color:#fff;font:13px monospace;padding:8px;border-radius:8px;max-width:80vw';
+  d.textContent = '追蹤程式載入失敗：' + window.HeadTrackerError + ' · 瀏覽器：' + navigator.userAgent; document.body.appendChild(d); });
+</script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
@@ -261,13 +268,14 @@ const mix = new THREE.ShaderMaterial({
 const mixScene = new THREE.Scene(), mixCam = new THREE.Camera();
 mixScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mix));
 const EYE_SEP = 64;
-let ht = null;
+let ht = null, curShift = 0;
 function drawStereo() {
   // with head tracking: render from your real eye positions, and slide the columns so each eye keeps seeing its own
   // (moving your head by dx shifts what a slit shows by dx * gap / distance on the screen)
   const P = ht && ht.ok ? ht.pose : null, pxmm = 25.4 / LS.ppi;
   let ph = LS.phase;
-  if (P) ph = ((LS.phase + Math.round(P.x * LS.gap / Math.max(150, P.z) / pxmm)) % (2 * LS.strip) + 2 * LS.strip) % (2 * LS.strip);
+  curShift = P ? Math.round(P.x * LS.gap / Math.max(150, P.z) / pxmm) : 0;
+  if (P) ph = ((LS.phase + curShift) % (2 * LS.strip) + 2 * LS.strip) % (2 * LS.strip);
   mix.uniforms.strip.value = LS.strip; mix.uniforms.phase.value = ph; mix.uniforms.swap.value = LS.swap ? 1 : 0; mix.uniforms.test.value = LS.test ? 1 : 0;
   if (!LS.test) {
     eye.z = P ? Math.max(150, P.z) : LS.dist; eye.y = P ? P.y : 0;
@@ -312,10 +320,13 @@ $('swap').onclick = () => { LS.swap = !LS.swap; syncUI(); };
 $('close').onclick = () => { panel.hidden = true; };
 $('centre').onclick = () => { if (ht) ht.centre(); };
 $('camL').onclick = async () => {
+  window.__taps = (window.__taps || 0) + 1;
   if (ht) { ht.stop(); ht = null; $('camL').textContent = '打開鏡頭追蹤'; $('camInfo').textContent = '鏡頭追蹤已關閉'; return; }
-  if (!window.HeadTracker) { $('camInfo').textContent = '追蹤程式還在載入，請稍等再按'; return; }
+  if (!window.HeadTracker) { $('camInfo').textContent = window.HeadTrackerError ? '追蹤程式載入失敗：' + window.HeadTrackerError : '追蹤程式還在載入，請稍等再按'; return; }
   $('camL').textContent = '開啟中…';
-  try { ht = new HeadTracker(); window.__ht = ht; await ht.start(); $("camL").textContent = '關閉鏡頭追蹤';
+  try { ht = new HeadTracker(); window.__ht = ht;
+    window.__diagExtra = () => [`相位：${LS.phase} + 自動 ${curShift} 像素`];
+    await ht.start(); $("camL").textContent = '關閉鏡頭追蹤';
     $('camInfo').textContent = '追蹤中：正對屏幕中間看 1 秒，會自動定中心。之後可以按「在這裏定中心」重新定。'; }
   catch (e) { ht = null; $('camL').textContent = '打開鏡頭追蹤';
     $('camInfo').textContent = e && e.name === 'NotAllowedError' ? '沒有鏡頭權限：請在網址列左邊的設定裏允許「相機」' : '無法開啟前置鏡頭：' + (e && e.message || e); }
