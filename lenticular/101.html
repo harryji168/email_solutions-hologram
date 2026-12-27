@@ -42,7 +42,7 @@
 </div>
 <script type="module">
 // diagnostics panel shows from the start, so a problem before tracking begins is visible too
-import('../lib/headtrack.js?v=2').then(m => { window.HeadTracker = m.HeadTracker;
+import('../lib/headtrack.js?v=3').then(m => { window.HeadTracker = m.HeadTracker;
   m.showDiagnostics(() => window.__ht, () => ['按鈕：按了 ' + (window.__taps || 0) + ' 次', ...(window.__diagExtra ? window.__diagExtra() : [])]);
 }).catch(e => { window.HeadTrackerError = String(e && e.message || e);
   const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;background:#400;color:#fff;font:13px monospace;padding:8px;border-radius:8px;max-width:80vw';
@@ -319,7 +319,9 @@ $('mode').onclick = () => { LS.test = !LS.test; syncUI(); };
 $('swap').onclick = () => { LS.swap = !LS.swap; syncUI(); };
 $('close').onclick = () => { panel.hidden = true; };
 $('centre').onclick = () => { if (ht) ht.centre(); };
-$('camL').onclick = async () => {
+let camLast = 0;
+const camTap = async () => {
+  if (performance.now() - camLast < 600) return; camLast = performance.now();   // pointerup and click both fire on one tap
   window.__taps = (window.__taps || 0) + 1;
   if (ht) { ht.stop(); ht = null; $('camL').textContent = '打開鏡頭追蹤'; $('camInfo').textContent = '鏡頭追蹤已關閉'; return; }
   if (!window.HeadTracker) { $('camInfo').textContent = window.HeadTrackerError ? '追蹤程式載入失敗：' + window.HeadTrackerError : '追蹤程式還在載入，請稍等再按'; return; }
@@ -331,6 +333,7 @@ $('camL').onclick = async () => {
   catch (e) { ht = null; $('camL').textContent = '打開鏡頭追蹤';
     $('camInfo').textContent = e && e.name === 'NotAllowedError' ? '沒有鏡頭權限：請在網址列左邊的設定裏允許「相機」' : '無法開啟前置鏡頭：' + (e && e.message || e); }
 };
+$('camL').addEventListener('pointerup', camTap); $('camL').addEventListener('click', camTap);
 setInterval(() => { if (ht && ht.ok && !panel.hidden) { const P = ht.pose; $('camInfo').textContent = `追蹤中：左右 ${P.x.toFixed(0)} mm · 上下 ${P.y.toFixed(0)} mm · 距離 ${P.z.toFixed(0)} mm`; } }, 500);
 syncUI();
 let lastTap = 0;

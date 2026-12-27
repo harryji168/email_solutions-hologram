@@ -22,7 +22,7 @@
 <button id="cam" type="button">鏡頭追蹤</button>
 <script type="module">
 // diagnostics panel shows from the start, so a problem before tracking begins is visible too
-import('../lib/headtrack.js?v=2').then(m => { window.HeadTracker = m.HeadTracker;
+import('../lib/headtrack.js?v=3').then(m => { window.HeadTracker = m.HeadTracker;
   m.showDiagnostics(() => window.__ht, () => ['按鈕：按了 ' + (window.__taps || 0) + ' 次', ...(window.__diagExtra ? window.__diagExtra() : [])]);
 }).catch(e => { window.HeadTrackerError = String(e && e.message || e);
   const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;background:#400;color:#fff;font:13px monospace;padding:8px;border-radius:8px;max-width:80vw';
@@ -250,7 +250,9 @@ requestAnimationFrame(frame);
 // ---------- front-camera head tracking ----------
 let ht = null, camMix = 0;
 const camBtn = document.getElementById('cam');
-camBtn.addEventListener('click', async () => {
+let camLast = 0;
+const camTap = async (ev) => {
+  if (performance.now() - camLast < 600) return; camLast = performance.now();   // pointerup and click both fire on one tap
   window.__taps = (window.__taps || 0) + 1;
   if (ht) { ht.stop(); ht = null; camBtn.classList.remove('on'); camBtn.textContent = '鏡頭追蹤'; showHint('鏡頭追蹤已關閉'); return; }
   if (!window.HeadTracker) { showHint(window.HeadTrackerError ? '追蹤程式載入失敗：' + window.HeadTrackerError : '追蹤程式還在載入，請稍等再按'); return; }
@@ -265,7 +267,8 @@ camBtn.addEventListener('click', async () => {
     ht = null; camBtn.textContent = '鏡頭追蹤';
     showHint(e && e.name === 'NotAllowedError' ? '沒有鏡頭權限：請在瀏覽器網址列左邊的設定裏允許「相機」' : '無法開啟前置鏡頭：' + (e && e.message || e));
   }
-});
+};
+camBtn.addEventListener('pointerup', camTap); camBtn.addEventListener('click', camTap);
 
 // ---------- touch ----------
 setTimeout(() => { if (!tilt.on) document.getElementById('hint').style.opacity = 0; }, 6000);
