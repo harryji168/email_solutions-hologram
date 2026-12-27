@@ -22,7 +22,7 @@
 <button id="cam" type="button">鏡頭追蹤</button>
 <script type="module">
 // diagnostics panel shows from the start, so a problem before tracking begins is visible too
-import('../lib/headtrack.js?v=3').then(m => { window.HeadTracker = m.HeadTracker;
+import('../lib/headtrack.js?v=4').then(m => { window.HeadTracker = m.HeadTracker;
   m.showDiagnostics(() => window.__ht, () => ['按鈕：按了 ' + (window.__taps || 0) + ' 次', ...(window.__diagExtra ? window.__diagExtra() : [])]);
 }).catch(e => { window.HeadTrackerError = String(e && e.message || e);
   const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;background:#400;color:#fff;font:13px monospace;padding:8px;border-radius:8px;max-width:80vw';
