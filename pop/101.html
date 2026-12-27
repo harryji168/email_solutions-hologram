@@ -22,7 +22,7 @@
 <button id="cam" type="button">鏡頭追蹤</button>
 <script type="module">
 // diagnostics panel shows from the start, so a problem before tracking begins is visible too
-import('../lib/headtrack.js?v=4').then(m => { window.HeadTracker = m.HeadTracker;
+import('../lib/headtrack.js?v=5').then(m => { window.HeadTracker = m.HeadTracker;
   m.showDiagnostics(() => window.__ht, () => ['按鈕：按了 ' + (window.__taps || 0) + ' 次', ...(window.__diagExtra ? window.__diagExtra() : [])]);
 }).catch(e => { window.HeadTrackerError = String(e && e.message || e);
   const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;background:#400;color:#fff;font:13px monospace;padding:8px;border-radius:8px;max-width:80vw';
@@ -240,7 +240,7 @@ function frame(now) {
   if (ht && ht.ok) {             // your real head position: 1 CSS pixel is about 0.159 mm on a phone; the scene is drawn 160 mm wide
     const P = ht.pose, k = 160 / (Math.max(cw, ch) * 0.159);
     camMix = Math.min(1, camMix + dt * 3);
-    eye.x = defX + (P.x * k + look.x - defX) * camMix; eye.y = defY + (P.y * k + look.y - defY) * camMix; eye.z = defZ + (Math.max(150, P.z) * k - defZ) * camMix;
+    eye.x = defX + (P.x * k * HGAIN + look.x - defX) * camMix; eye.y = defY + (P.y * k * HGAIN + look.y - defY) * camMix; eye.z = defZ + (Math.max(150, P.z) * k - defZ) * camMix;
   } else { camMix = Math.max(0, camMix - dt * 2); eye.x = defX; eye.y = defY; eye.z = defZ; }
   aim(); renderer.render(scene, cam);
   requestAnimationFrame(frame);
@@ -249,6 +249,7 @@ requestAnimationFrame(frame);
 
 // ---------- front-camera head tracking ----------
 let ht = null, camMix = 0;
+const HGAIN = +(new URLSearchParams(location.search).get('gain') || 1.8);   // exaggerates head movement so the depth is easy to see; ?gain=1 is true to life
 const camBtn = document.getElementById('cam');
 let camLast = 0;
 const camTap = async (ev) => {
@@ -259,10 +260,10 @@ const camTap = async (ev) => {
   camBtn.textContent = '開啟中…';
   try {
     ht = new HeadTracker(); window.__ht = ht;   // __ht is read by the automated tests
-    window.__diagExtra = () => [`畫面視點：x ${eye.x.toFixed(0)} y ${eye.y.toFixed(0)} z ${eye.z.toFixed(0)} · 追蹤比重 ${camMix.toFixed(2)}`];
+    window.__diagExtra = () => [`強度 ${HGAIN} · 畫面視點：x ${eye.x.toFixed(0)} y ${eye.y.toFixed(0)} z ${eye.z.toFixed(0)} · 追蹤比重 ${camMix.toFixed(2)}`];
     await ht.start();
     camBtn.classList.add('on'); camBtn.textContent = '關閉追蹤';
-    showHint('看着屏幕中間，手機不動，左右上下移動你的頭 · 雙擊重新定中心');
+    showHint('手機不動，頭慢慢左右移動約 10 厘米：塔會浮在屏幕前，後面的城市會滑動 · 雙擊重新定中心');
   } catch (e) {
     ht = null; camBtn.textContent = '鏡頭追蹤';
     showHint(e && e.name === 'NotAllowedError' ? '沒有鏡頭權限：請在瀏覽器網址列左邊的設定裏允許「相機」' : '無法開啟前置鏡頭：' + (e && e.message || e));
