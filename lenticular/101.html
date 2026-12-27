@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>Taipei 101 裸眼3D（光柵）</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04060d; overflow: hidden; color: #fff; font-family: system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 14px; text-align: center; font-size: 14px; color: rgba(220,240,255,.9);
+          pointer-events: none; transition: opacity .8s; text-shadow: 0 1px 4px #000; padding: 0 16px; }
+  #panel { position: fixed; left: 8px; right: 8px; top: 8px; max-width: 520px; margin: 0 auto; background: rgba(6,10,22,.94); border: 1px solid #2a4a6a; border-radius: 12px; padding: 12px 14px; font-size: 15px; line-height: 1.5; max-height: calc(100vh - 16px); overflow: auto; z-index: 3; }
+  #panel[hidden] { display: none; }
+  #panel label { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
+  #panel input[type=range] { flex: 1; min-width: 140px; }
+  #panel output { min-width: 64px; font-variant-numeric: tabular-nums; color: #ffd47a; }
+  #panel button { font: 600 15px system-ui, sans-serif; color: #001018; background: #35e0ff; border: 0; border-radius: 999px; padding: 9px 16px; min-height: 44px; margin: 4px 6px 0 0; }
+  #panel button.alt { background: transparent; color: #35e0ff; border: 1px solid #35e0ff; }
+  #panel p { margin: 6px 0; color: #b9c6d8; }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; font-size: 16px; color: #8fd8ff; }
+</style>
+</head>
+<body>
+<div id="load">Loading…</div>
+<canvas id="c" role="img" aria-label="Taipei 101 stands on a round platform in front of a night skyline, with fireworks bursting out toward you"></canvas>
+<div id="hint">雙擊打開設定</div>
+<div id="panel">
+  <b>裸眼3D 光柵設定</b>
+  <p>先在「測試」模式下對準光柵膜：閉上右眼，左眼應該只看到紅色；閉上左眼，右眼應該只看到藍色。對不上就調「相位」，或按「交換左右眼」。</p>
+  <label>屏幕<select id="ppi"><option value="402">Fold5 外屏（402 ppi）</option><option value="374">Fold5 內屏（374 ppi）</option><option value="0">其他（自己填）</option></select><input id="ppiN" type="number" min="100" max="800" step="1" style="width:80px" hidden></label>
+  <label>每條寬度（像素）<input id="strip" type="range" min="1" max="4" step="1"><output id="stripO"></output></label>
+  <label>相位<input id="phase" type="range" min="0" max="7" step="1"><output id="phaseO"></output></label>
+  <label>觀看距離（毫米）<input id="dist" type="range" min="150" max="600" step="10"><output id="distO"></output></label>
+  <label>深度<input id="depth" type="range" min="0.1" max="1.5" step="0.05"><output id="depthO"></output></label>
+  <p id="info"></p>
+  <button id="mode" type="button"></button><button id="swap" type="button" class="alt">交換左右眼</button><button id="close" type="button" class="alt">關閉設定</button>
+  <p><a href="barrier.html" style="color:#35e0ff">打開光柵膜列印頁 →</a></p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
+<script>
+{
+// Flat phone, "out of the screen": the screen is the wall (z = 0, units mm). A gold-framed box stands out of it,
+// a ledge sticks out further, and Taipei 101 stands on the ledge in front of the frame, rising past its top edge.
+// Tilting the phone moves your viewing spot, so the box and tower shift like real objects.
+const V = THREE.Vector3;
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(devicePixelRatio);          // every column must be one real screen pixel
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04060d);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+const rnd = (a, b) => a + Math.random() * (b - a);
+function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t; }
+const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,255,255,.8)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const gold = new THREE.MeshStandardMaterial({ color: 0xd99a22, metalness: 1, roughness: 0.28, envMapIntensity: 0.6 });
+
+// ---------- screen and eye ----------
+let cw = 1, ch = 1, SW = 148, SH = 123;
+const eye = new V(0, 25, 420);
+let look = { x: 0, y: 0 }, lookT = { x: 0, y: 0 };
+const cam = new THREE.PerspectiveCamera(); cam.matrixAutoUpdate = false;
+function aim() {
+  const n = 2, f = 5000, d = eye.z;
+  cam.projectionMatrix.makePerspective((-SW / 2 - eye.x) * n / d, (SW / 2 - eye.x) * n / d, (SH / 2 - eye.y) * n / d, (-SH / 2 - eye.y) * n / d, n, f);
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  cam.matrix.makeTranslation(eye.x, eye.y, eye.z); cam.matrixWorld.copy(cam.matrix); cam.matrixWorldInverse.copy(cam.matrix).invert();
+}
+
+// ---------- textures ----------
+const wallTex = canvasTex(1024, 1024, (g, w, h) => {
+  const gr = g.createRadialGradient(w / 2, h * 0.4, 60, w / 2, h / 2, w * 0.7);
+  gr.addColorStop(0, '#1c2a4a'); gr.addColorStop(0.6, '#0c1428'); gr.addColorStop(1, '#03050b'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.5})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+});
+const skyTex = canvasTex(1024, 768, (g, w, h) => {
+  const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#02030a'); sky.addColorStop(0.55, '#0b1030'); sky.addColorStop(1, '#2a1640');
+  g.fillStyle = sky; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.8})`; g.fillRect(Math.random() * w, Math.random() * h * 0.6, 2, 2); }
+  g.fillStyle = '#fff4d8'; g.beginPath(); g.arc(w * 0.18, h * 0.2, 30, 0, 7); g.fill(); g.fillStyle = '#0b1030'; g.beginPath(); g.arc(w * 0.18 + 12, h * 0.2 - 7, 27, 0, 7); g.fill();
+  g.fillStyle = '#120d26'; g.beginPath(); g.moveTo(0, h);
+  for (let x = 0; x <= w; x += 32) g.lineTo(x, h * 0.72 - Math.sin(x / 260) * 40 - Math.sin(x / 90) * 12); g.lineTo(w, h); g.fill();
+  for (let x = 0; x < w;) { const bw = 18 + Math.random() * 40, bh = 40 + Math.random() * 140;
+    g.fillStyle = '#080812'; g.fillRect(x, h - bh, bw, bh);
+    for (let wy = h - bh + 5; wy < h - 4; wy += 8) for (let wx = x + 3; wx < x + bw - 4; wx += 7)
+      if (Math.random() < 0.3) { g.fillStyle = Math.random() < 0.7 ? 'rgba(255,210,120,.8)' : 'rgba(140,220,255,.75)'; g.fillRect(wx, wy, 3, 4); }
+    x += bw + 3; }
+});
+
+// ---------- room: wall, protruding box, ledge ----------
+const world = new THREE.Group(); scene.add(world);
+const act = new THREE.Group(); scene.add(act);
+let F = {};
+const D = 34, TOWER_Z = () => D + 20;
+const lac = new THREE.MeshStandardMaterial({ color: 0x0b1430, roughness: 0.5, metalness: 0.15, envMapIntensity: 0.25 });
+function buildRoom() {
+  world.clear();
+  const iw = Math.min(SW * 0.6, SH * 0.5 * 1.3), ih = iw / 1.3, cy = SH * 0.06;
+  F = { iw, ih, FB: 0, cy, bottom: cy - ih / 2 - SH * 0.08, top: cy + ih / 2 };
+  // the whole screen is the night skyline; the tower stands in front of it
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(SW, SH), new THREE.MeshStandardMaterial({ map: skyTex, roughness: 0.95, envMapIntensity: 0.1, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.55 }));
+  wall.receiveShadow = true; world.add(wall);
+  // a small round platform under the tower
+  const R = F.iw * 0.24;
+  const pod = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 1.05, 5, 64), new THREE.MeshStandardMaterial({ color: 0x0b1430, roughness: 0.45, metalness: 0.3, envMapIntensity: 0.4 }));
+  pod.position.set(0, F.bottom - 2.5, TOWER_Z()); pod.castShadow = pod.receiveShadow = true; world.add(pod);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 1.02, 0.7, 12, 96), gold); rim.rotation.x = Math.PI / 2; rim.position.set(0, F.bottom, TOWER_Z()); world.add(rim);
+  F.podR = R;
+  placeTower();
+}
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0x9fbfff, 0x101020, 0.45));
+const key = new THREE.DirectionalLight(0xdfe8ff, 0.95); key.position.set(-170, 200, 300); key.target.position.set(0, 0, 0);
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0008;
+Object.assign(key.shadow.camera, { left: -160, right: 160, top: 160, bottom: -160, near: 10, far: 800 });
+scene.add(key, key.target);
+const flashes = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffffff, 0, 220, 2); scene.add(l); return l; });
+
+// ---------- tower on the ledge ----------
+const spinner = new THREE.Group(); act.add(spinner);
+const ring = new THREE.Mesh(new THREE.RingGeometry(1, 1.12, 64), new THREE.MeshBasicMaterial({ color: 0x35e0ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+ring.rotation.x = -Math.PI / 2; act.add(ring);
+let tower = null, towerH = 1;
+new THREE.GLTFLoader().load('../taipei101.glb', g => {
+  tower = g.scene;
+  tower.traverse(o => { if (o.isMesh) { if (new THREE.Box3().setFromObject(o).max.y <= 0) o.visible = false; else o.castShadow = true; } });
+  const box = new THREE.Box3(); tower.traverse(o => { if (o.isMesh && o.visible) box.expandByObject(o); });
+  towerH = box.max.y - box.min.y; const c = box.getCenter(new V());
+  tower.position.set(-c.x, -box.min.y, -c.z); const holder = new THREE.Group(); holder.add(tower); spinner.add(holder);
+  placeTower(); document.getElementById('load').remove();
+}, undefined, () => { document.getElementById('load').textContent = 'The tower could not load. Reload to try again.'; });
+
+function placeTower() {
+  const h = F.ih * 1.3;                       // taller than the frame opening, so it rises past the top edge
+  spinner.position.set(0, F.bottom, TOWER_Z());
+  spinner.scale.setScalar(h / towerH);
+  ring.position.set(0, F.bottom + 0.2, TOWER_Z()); ring.scale.setScalar(F.iw * 0.16);
+}
+
+// ---------- fireworks in front of the frame ----------
+const N = 5000;
+const pos = new Float32Array(N * 3), col = new Float32Array(N * 3), vel = new Float32Array(N * 3), base = new Float32Array(N * 3), life = new Float32Array(N), maxLife = new Float32Array(N), drag = new Float32Array(N);
+let next = 0; for (let i = 0; i < N; i++) pos[i * 3 + 1] = -9999;
+const pgeo = new THREE.BufferGeometry(); pgeo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pgeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+const sparks = new THREE.Points(pgeo, new THREE.PointsMaterial({ size: 2.6, map: dotTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+sparks.frustumCulled = false; act.add(sparks);
+function emit(p, v, c, l, dr) { const i = next; next = (next + 1) % N; pos.set([p.x, p.y, p.z], i * 3); vel.set([v.x, v.y, v.z], i * 3); base.set([c.r, c.g, c.b], i * 3); life[i] = maxLife[i] = l; drag[i] = dr; }
+const PAL = [0xff3b3b, 0xffd23b, 0x3bff8a, 0x35e0ff, 0xc65bff, 0xff8a2b, 0xffffff, 0xff5fd2];
+const rockets = []; let launchT = 0, flashI = 0;
+function launch() {
+  const c = new THREE.Color(PAL[Math.random() * PAL.length | 0]);
+  const top = F.top + rnd(-F.ih * 0.25, F.ih * 0.15);
+  const p = new V(rnd(-F.iw * 0.45, F.iw * 0.45), F.bottom, TOWER_Z() + rnd(-18, 18));
+  const g = 60; rockets.push({ p, v: new V(rnd(-4, 4), Math.sqrt(2 * g * (top - F.bottom)), rnd(-2, 6)), c, g });
+}
+function burst(p, c) {
+  const n = 160 + (Math.random() * 100 | 0), sp = F.iw * rnd(0.3, 0.42), two = Math.random() < 0.35, c2 = new THREE.Color(PAL[Math.random() * PAL.length | 0]);
+  for (let i = 0; i < n; i++) { const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), s = sp * rnd(0.85, 1);
+    emit(p, new V(r * Math.cos(a) * s, u * s, r * Math.sin(a) * s + sp * 0.35), (two && i % 2) ? c2 : c, rnd(1.4, 2.3), 1.1); }
+  const L = flashes[flashI++ % flashes.length]; L.position.copy(p); L.color.copy(c); L.intensity = 3.5;
+}
+function step(dt) {
+  launchT -= dt;
+  if (launchT <= 0) { launch(); if (Math.random() < 0.3) launch(); launchT = rnd(0.35, 0.8); }
+  for (let i = rockets.length - 1; i >= 0; i--) { const r = rockets[i];
+    r.v.y -= r.g * dt; r.p.addScaledVector(r.v, dt);
+    emit(r.p, new V(rnd(-1.5, 1.5), -4, rnd(-1.5, 1.5)), new THREE.Color(0xffc070), 0.35, 2);
+    if (r.v.y <= 2) { burst(r.p.clone(), r.c); rockets.splice(i, 1); } }
+  const floorY = F.bottom + 0.6;
+  for (let i = 0; i < N; i++) { if (life[i] <= 0) continue; life[i] -= dt; const j = i * 3;
+    if (life[i] <= 0) { pos[j + 1] = -9999; col[j] = col[j + 1] = col[j + 2] = 0; continue; }
+    const k = Math.max(0, 1 - drag[i] * dt); vel[j] *= k; vel[j + 1] = vel[j + 1] * k - 26 * dt; vel[j + 2] *= k;
+    pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
+    const onLedge = Math.hypot(pos[j], pos[j + 2] - TOWER_Z()) < F.podR;
+    if (onLedge && pos[j + 1] < floorY && pos[j + 1] > floorY - 3 && vel[j + 1] < 0) { pos[j + 1] = floorY; vel[j + 1] *= -0.35; vel[j] *= 0.6; vel[j + 2] *= 0.6; }
+    let f = life[i] / maxLife[i]; f = f * f * rnd(0.75, 1); col[j] = base[j] * f; col[j + 1] = base[j + 1] * f; col[j + 2] = base[j + 2] * f; }
+  pgeo.attributes.position.needsUpdate = true; pgeo.attributes.color.needsUpdate = true;
+  flashes.forEach(L => { L.intensity = Math.max(0, L.intensity - dt * 5); });
+  spinner.rotation.y += dt * 0.35;
+  ring.material.opacity = 0.55 + 0.3 * Math.sin(performance.now() / 400);
+}
+
+// ---------- gyro: tilting the phone moves your viewing spot ----------
+const tilt = { on: false, base: null, x: 0, y: 0, tx: 0, ty: 0 }; window.__tilt = tilt;   // read by the automated tests
+const GAIN = 1.5, MAXA = 0.5;
+function rotFrom(al, be, ga) {      // W3C device orientation: R = Rz(alpha)·Rx(beta)·Ry(gamma)
+  const d = Math.PI / 180, ca = Math.cos(al * d), sa = Math.sin(al * d), cb = Math.cos(be * d), sb = Math.sin(be * d), cg = Math.cos(ga * d), sg = Math.sin(ga * d);
+  return [[ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg], [sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg], [-cb * sg, sb, cb * cg]];
+}
+function ortho(M) {                 // re-square a blended rotation matrix (columns stay unit length and at right angles)
+  const c = j => [M[0][j], M[1][j], M[2][j]], n = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+  const x = n(c(0)), y0 = c(1), d = x[0] * y0[0] + x[1] * y0[1] + x[2] * y0[2], y = n(y0.map((v, i) => v - d * x[i]));
+  const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  return [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]];
+}
+function onOrient(e) {
+  if (e.beta == null || e.gamma == null) return;
+  // Work from the phone's full rotation, not the raw beta/gamma: those flip by 180° near upright when the
+  // phone is sideways. Compare with the rotation at the start, then read the small turn about the screen's axes.
+  const a = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * Math.PI / 180;
+  const R = rotFrom(e.alpha || 0, e.beta, e.gamma);
+  const now = performance.now();
+  if (!tilt.base || tilt.base.a !== a) tilt.base = { R: R.map(r => r.slice()), a, t: now };
+  // the centre slowly follows how you hold the phone (about 3 s), so a new holding angle re-centres by itself
+  const k = 1 - Math.exp(-Math.min(0.5, (now - tilt.base.t) / 1000) / 3); tilt.base.t = now;
+  tilt.base.R = ortho(tilt.base.R.map((r, i) => r.map((v, j) => v + (R[i][j] - v) * k)));
+  const B = tilt.base.R, Q = (i, j) => B[0][i] * R[0][j] + B[1][i] * R[1][j] + B[2][i] * R[2][j];   // Bᵀ·R
+  const rx = (Q(2, 1) - Q(1, 2)) / 2, ry = (Q(0, 2) - Q(2, 0)) / 2;                                  // turn about device x, y
+  const cl = v => Math.max(-MAXA, Math.min(MAXA, Math.asin(Math.max(-1, Math.min(1, v))) * GAIN));
+  const xd = -Math.sin(cl(ry)), yd = Math.sin(cl(rx));
+  tilt.tx = xd * Math.cos(a) - yd * Math.sin(a); tilt.ty = xd * Math.sin(a) + yd * Math.cos(a);
+  if (!tilt.on) { tilt.on = true; showHint('Tilt the phone to look around · Double-tap to re-centre'); }
+}
+addEventListener('deviceorientation', onOrient);
+let asked = false;
+async function askTilt() {
+  if (asked || tilt.on) return; asked = true;
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  setTimeout(() => { if (!tilt.on) showHint('No tilt sensor found here. Drag to look around instead.'); }, 1500);
+}
+function showHint(t) { const h = document.getElementById('hint'); h.textContent = t; h.style.opacity = 1; clearTimeout(showHint.t); showHint.t = setTimeout(() => { h.style.opacity = 0; }, 5000); }
+
+// ---------- layout and loop ----------
+let devW = 1, devH = 1;
+function resize() {
+  cw = canvas.clientWidth; ch = canvas.clientHeight; renderer.setSize(cw, ch, false);
+  devW = renderer.domElement.width; devH = renderer.domElement.height;
+  const mm = 25.4 / LS.ppi; SW = devW * mm; SH = devH * mm;      // true size of this screen in mm
+  buildRoom();
+  for (const t of [rtL, rtR]) t.setSize(devW, devH);
+}
+// ---------- stereo: draw the scene once per eye, then interleave the two pictures in columns ----------
+const LS = Object.assign({ ppi: 402, strip: 2, phase: 0, dist: 304, depth: 0.3, swap: false, test: true }, (() => { try { return JSON.parse(localStorage.getItem('lenti101') || '{}'); } catch (e) { return {}; } })());
+const saveLS = () => { try { localStorage.setItem('lenti101', JSON.stringify(LS)); } catch (e) {} };
+const mkRT = () => { const t = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); t.texture.encoding = THREE.sRGBEncoding; return t; };
+const rtL = mkRT(), rtR = mkRT();
+const mix = new THREE.ShaderMaterial({
+  uniforms: { tL: { value: rtL.texture }, tR: { value: rtR.texture }, strip: { value: 2 }, phase: { value: 0 }, swap: { value: 0 }, test: { value: 1 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform sampler2D tL, tR; uniform float strip, phase, swap, test; varying vec2 vUv;
+    void main(){
+      float e = mod(floor((floor(gl_FragCoord.x) + phase) / strip), 2.0);   // 0 = left eye column, 1 = right eye column
+      if (swap > 0.5) e = 1.0 - e;
+      vec4 c = e < 0.5 ? texture2D(tL, vUv) : texture2D(tR, vUv);
+      if (test > 0.5) c = e < 0.5 ? vec4(1.0, 0.12, 0.12, 1.0) : vec4(0.1, 0.55, 1.0, 1.0);
+      gl_FragColor = c;
+    }`, depthTest: false, depthWrite: false });
+const mixScene = new THREE.Scene(), mixCam = new THREE.Camera();
+mixScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mix));
+const EYE_SEP = 64;
+function drawStereo() {
+  mix.uniforms.strip.value = LS.strip; mix.uniforms.phase.value = LS.phase; mix.uniforms.swap.value = LS.swap ? 1 : 0; mix.uniforms.test.value = LS.test ? 1 : 0;
+  if (!LS.test) {
+    eye.z = LS.dist; eye.y = 0;
+    for (const [rt, sx] of [[rtL, -1], [rtR, 1]]) { eye.x = sx * EYE_SEP / 2 * LS.depth; aim(); renderer.setRenderTarget(rt); renderer.render(scene, cam); }
+    renderer.setRenderTarget(null);
+  }
+  renderer.render(mixScene, mixCam);
+}
+addEventListener('resize', resize); resize();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  step(dt);
+  look.x += (lookT.x - look.x) * 0.1; look.y += (lookT.y - look.y) * 0.1;
+  tilt.x += (tilt.tx - tilt.x) * 0.15; tilt.y += (tilt.ty - tilt.y) * 0.15;
+  const sway = reduce || tilt.on ? 0 : 1, tz = eye.z * 0.42;
+  drawStereo();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- settings panel ----------
+const $ = id => document.getElementById(id), panel = $('panel');
+function syncUI() {
+  const known = ['402', '374'].includes(String(LS.ppi)); $('ppi').value = known ? String(LS.ppi) : '0'; $('ppiN').hidden = known; $('ppiN').value = LS.ppi;
+  $('strip').value = LS.strip; $('stripO').textContent = LS.strip + ' px';
+  $('phase').max = 2 * LS.strip - 1; LS.phase = Math.min(LS.phase, 2 * LS.strip - 1); $('phase').value = LS.phase; $('phaseO').textContent = LS.phase;
+  $('dist').value = LS.dist; $('distO').textContent = LS.dist + ' mm';
+  $('depth').value = LS.depth; $('depthO').textContent = '×' + Number(LS.depth).toFixed(1);
+  $('mode').textContent = LS.test ? '切換到 3D 畫面' : '切換到測試（紅／藍）';
+  const p = LS.strip * 25.4 / LS.ppi, pitch = 2 * p * LS.dist / (LS.dist + 0.6);
+  $('info').textContent = `每條 ${p.toFixed(4)} mm，光柵週期約 ${pitch.toFixed(4)} mm（以屏幕玻璃加膜厚 0.6 mm 計）。光柵膜列印頁要用同樣的「屏幕」和「每條寬度」。`;
+  saveLS();
+}
+$('ppi').onchange = () => { if ($('ppi').value !== '0') LS.ppi = +$('ppi').value; else $('ppiN').hidden = false; resize(); syncUI(); };
+$('ppiN').oninput = () => { const v = +$('ppiN').value; if (v >= 100) { LS.ppi = v; resize(); syncUI(); } };
+for (const k of ['strip', 'phase', 'dist', 'depth']) $(k).oninput = () => { LS[k] = +$(k).value; syncUI(); };
+$('mode').onclick = () => { LS.test = !LS.test; syncUI(); };
+$('swap').onclick = () => { LS.swap = !LS.swap; syncUI(); };
+$('close').onclick = () => { panel.hidden = true; };
+syncUI();
+let lastTap = 0;
+canvas.addEventListener('pointerup', async () => {
+  const now = Date.now();
+  if (now - lastTap < 350) { panel.hidden = false; lastTap = 0; return; }
+  lastTap = now;
+  if (!document.fullscreenElement) { try { await document.documentElement.requestFullscreen(); } catch (e) {} }
+});
+}
+</script>
+</body>
+</html>

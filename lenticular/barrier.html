@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>裸眼3D 光柵膜列印</title>
+<style>
+  @page { size: A4; margin: 10mm; }
+  body { margin: 0; font-family: system-ui, sans-serif; color: #111; background: #fff; }
+  .screen-only { max-width: 760px; margin: 0 auto; padding: 16px; line-height: 1.55; font-size: 16px; }
+  .screen-only h1 { font-size: 22px; margin: 0 0 8px; }
+  .screen-only label { display: flex; gap: 10px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+  .screen-only input, .screen-only select { font-size: 16px; padding: 6px 8px; }
+  .screen-only input[type=number] { width: 100px; }
+  .screen-only button { font: 600 16px system-ui, sans-serif; padding: 10px 18px; border-radius: 999px; border: 0; background: #0a6cff; color: #fff; min-height: 44px; margin: 6px 8px 0 0; }
+  .screen-only ol { padding-left: 22px; }
+  .note { background: #fff6dd; border: 1px solid #e8c56a; padding: 10px 12px; border-radius: 8px; }
+  #sheet { padding: 0 16px 24px; }
+  .sheet-title { font-size: 11pt; margin: 0 0 3mm; }
+  .row { display: flex; align-items: center; gap: 4mm; margin: 0 0 3mm; break-inside: avoid; }
+  .row .lab { font: 9pt ui-monospace, monospace; width: 46mm; }
+  svg { display: block; }
+  @media print { .screen-only { display: none; } #sheet { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="screen-only">
+  <h1>裸眼3D 光柵膜列印</h1>
+  <p>這頁會畫出一張黑色和透明相間的細條紋（視差光柵），印在透明膠片上，蓋在手機屏幕上。手機打開 <a href="101.html">3D 頁面</a>，透過條紋看，左眼和右眼會看到不同的畫面，就有立體感，不用戴眼鏡。</p>
+  <label>屏幕<select id="ppi"><option value="402">Fold5 外屏（402 ppi，建議）</option><option value="374">Fold5 內屏（374 ppi）</option><option value="0">其他</option></select><input id="ppiN" type="number" min="100" max="800" hidden></label>
+  <label>每條寬度（像素，要和 3D 頁面一樣）<select id="strip"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+  <label>屏幕玻璃＋膠片厚度（毫米）<input id="gap" type="number" min="0.1" max="3" step="0.05" value="0.6"></label>
+  <label>透明部分佔比<input id="duty" type="number" min="0.2" max="0.6" step="0.05" value="0.45"></label>
+  <p id="calc"></p>
+  <label>要印的<select id="what"><option value="cal">校準頁：11 種週期，找最好的一條</option><option value="full">整張光柵：用選定的週期，屏幕大小</option></select></label>
+  <label id="pickL">選用校準編號<select id="pick"></select></label>
+  <button id="print" type="button">列印</button>
+  <ol>
+    <li><b>列印時縮放一定要選「實際大小」或「100%」</b>，不要「符合頁面」。印好後用尺量頁上的 100 毫米刻度，要剛好 100 毫米。</li>
+    <li>用<b>雷射打印機，1200 dpi</b>，印在<b>雷射用透明膠片</b>上。噴墨打印機會化開，條紋太細印不出來。最準的方法是拿這頁的 PDF 去印刷店做<b>菲林輸出</b>（2400 dpi 以上）。</li>
+    <li>先印「校準頁」。手機打開 3D 頁面的「測試」模式（紅／藍），把膠片墨面朝下貼着屏幕，條紋要和屏幕的直邊平行。</li>
+    <li>每一條都試：閉上右眼，左眼應該整片紅；閉上左眼，右眼應該整片藍。出現粗的斜紋或波紋（摩爾紋）就是週期不對。找最乾淨的那一條，記下編號。</li>
+    <li>選「整張光柵」和那個編號，再印一張，剪好蓋在屏幕上，用膠紙固定兩邊。在 3D 頁面調「相位」直到紅藍分得最乾淨，再切換到 3D 畫面。</li>
+  </ol>
+  <p class="note">限制：光柵會擋掉一半的光，畫面會暗一些；只有一個位置看得最好（約在計算出的觀看距離，正對屏幕中間），頭偏一點會有重影；手機要橫放或直放和印的條紋方向一致。</p>
+</div>
+<div id="sheet"></div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SCREENS = { 402: { w: 146.3, h: 57.1, name: 'Fold5 外屏' }, 374: { w: 147.8, h: 123.1, name: 'Fold5 內屏' } };   // lit area in mm, held sideways
+const EYE = 64;
+let S = { ppi: 402, strip: 2, gap: 0.6, duty: 0.45, what: 'cal', pick: 0 };
+try { Object.assign(S, JSON.parse(localStorage.getItem('lentiBarrier') || '{}')); } catch (e) {}
+function geom() {
+  const p = S.strip * 25.4 / S.ppi;                 // one eye's column width on the screen, mm
+  const Z = S.gap * EYE / p;                          // the distance at which the two eyes see alternate columns
+  const pitch = 2 * p * Z / (Z + S.gap);              // barrier period, a touch under two columns
+  return { p, Z, pitch };
+}
+const STEPS = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5], STEP = 0.004;
+function stripes(wmm, hmm, pitch, duty) {           // black bars with clear slits, each bar a real vector shape at true size
+  const bar = pitch * (1 - duty); let d = '';           // (an SVG <pattern> gets flattened to grey when Chrome prints)
+  for (let x = 0; x + bar <= wmm + 1e-9; x += pitch) d += `M${x.toFixed(4)} 0h${bar.toFixed(4)}v${hmm}h${(-bar).toFixed(4)}z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${wmm}mm" height="${hmm}mm" viewBox="0 0 ${wmm} ${hmm}" shape-rendering="crispEdges">
+    <path d="${d}" fill="#000"/><rect width="${wmm}" height="${hmm}" fill="none" stroke="#000" stroke-width="0.2"/></svg>`;
+}
+function ruler() {
+  let t = '<svg xmlns="http://www.w3.org/2000/svg" width="104mm" height="9mm" viewBox="-2 0 104 9"><line x1="0" y1="2" x2="100" y2="2" stroke="#000" stroke-width="0.25"/>';
+  for (let i = 0; i <= 100; i += 5) t += `<line x1="${i}" y1="2" x2="${i}" y2="${i % 10 ? 4 : 5.5}" stroke="#000" stroke-width="0.2"/>`;
+  return t + '<text x="50" y="8.6" font-size="2.8" text-anchor="middle">100 毫米：印好後量一下，要剛好 100 mm</text></svg>';
+}
+function draw() {
+  const g = geom(), scr = SCREENS[S.ppi] || { w: 140, h: 70, name: S.ppi + ' ppi' };
+  $('calc').innerHTML = `每條 <b>${g.p.toFixed(4)} mm</b>；最佳觀看距離約 <b>${Math.round(g.Z)} mm</b>（3D 頁面的「觀看距離」也設成這個）；光柵週期 <b>${g.pitch.toFixed(4)} mm</b>。` +
+    (g.Z > 450 ? ' 觀看距離太遠了，把「每條寬度」加大一格。' : g.Z < 180 ? ' 觀看距離太近了，把「每條寬度」減小一格。' : '');
+  $('pick').innerHTML = STEPS.map(i => `<option value="${i}">#${i >= 0 ? '+' : ''}${i}（${(g.pitch * (1 + i * STEP)).toFixed(4)} mm）</option>`).join('');
+  $('pick').value = S.pick; $('pickL').style.display = S.what === 'full' ? '' : 'none';
+  let h = `<p class="sheet-title">裸眼3D 光柵 · ${scr.name} · 每條 ${S.strip} 像素 · 觀看距離約 ${Math.round(g.Z)} mm · 透明 ${Math.round(S.duty * 100)}%</p>` + ruler();
+  if (S.what === 'cal') {
+    for (const i of STEPS) { const pt = g.pitch * (1 + i * STEP);
+      h += `<div class="row"><div class="lab">#${i >= 0 ? '+' : ''}${i}<br>${pt.toFixed(4)} mm</div>${stripes(scr.w > 120 ? 120 : scr.w, 14, pt, S.duty)}</div>`; }
+  } else {
+    const pt = g.pitch * (1 + S.pick * STEP);
+    h += `<p class="sheet-title">週期 #${S.pick >= 0 ? '+' : ''}${S.pick}：${pt.toFixed(4)} mm · 剪下這個長方形，條紋直放在屏幕上（手機${scr.w > scr.h ? '橫放' : '直放'}時）</p>` + stripes(scr.w, scr.h, pt, S.duty);
+  }
+  $('sheet').innerHTML = h;
+  try { localStorage.setItem('lentiBarrier', JSON.stringify(S)); } catch (e) {}
+}
+function sync() { const known = ['402', '374'].includes(String(S.ppi)); $('ppi').value = known ? String(S.ppi) : '0'; $('ppiN').hidden = known; $('ppiN').value = S.ppi;
+  $('strip').value = S.strip; $('gap').value = S.gap; $('duty').value = S.duty; $('what').value = S.what; }
+$('ppi').onchange = () => { if ($('ppi').value !== '0') S.ppi = +$('ppi').value; $('ppiN').hidden = $('ppi').value !== '0'; draw(); };
+$('ppiN').oninput = () => { if (+$('ppiN').value >= 100) { S.ppi = +$('ppiN').value; draw(); } };
+$('strip').onchange = () => { S.strip = +$('strip').value; draw(); };
+$('gap').oninput = () => { if (+$('gap').value > 0) { S.gap = +$('gap').value; draw(); } };
+$('duty').oninput = () => { if (+$('duty').value > 0) { S.duty = +$('duty').value; draw(); } };
+$('what').onchange = () => { S.what = $('what').value; draw(); };
+$('pick').onchange = () => { S.pick = +$('pick').value; draw(); };
+$('print').onclick = () => print();
+sync(); draw();
+}
+</script>
+</body>
+</html>
