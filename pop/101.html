@@ -10,6 +10,8 @@
   canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
   #hint { position: fixed; left: 0; right: 0; bottom: 14px; text-align: center; font-size: 14px; color: rgba(220,240,255,.9);
           pointer-events: none; transition: opacity .8s; text-shadow: 0 1px 4px #000; padding: 0 16px; }
+  #cam { position: fixed; right: 12px; bottom: 44px; font: 600 15px system-ui, sans-serif; color: #001018; background: #35e0ff; border: 0; border-radius: 999px; padding: 10px 16px; min-height: 44px; z-index: 2; }
+  #cam.on { background: #ffd47a; }
   #load { position: fixed; inset: 0; display: grid; place-items: center; font-size: 16px; color: #8fd8ff; }
 </style>
 </head>
@@ -17,6 +19,8 @@
 <div id="load">Loading…</div>
 <canvas id="c" role="img" aria-label="Taipei 101 stands on a round platform in front of a night skyline, with fireworks bursting out toward you"></canvas>
 <div id="hint">Tap to start tilt and full screen · Drag to look around · Double-tap to re-centre</div>
+<button id="cam" type="button">鏡頭追蹤</button>
+<script type="module">import { HeadTracker } from '../lib/headtrack.js'; window.HeadTracker = HeadTracker;</script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
@@ -212,7 +216,7 @@ function showHint(t) { const h = document.getElementById('hint'); h.textContent 
 // ---------- layout and loop ----------
 function resize() {
   cw = canvas.clientWidth; ch = canvas.clientHeight; renderer.setSize(cw, ch, false);
-  const mm = 160 / Math.max(cw, ch); SW = cw * mm; SH = ch * mm; eye.z = Math.max(SW, SH) * 2.6;
+  const mm = 160 / Math.max(cw, ch); SW = cw * mm; SH = ch * mm;
   buildRoom();
 }
 addEventListener('resize', resize); resize();
@@ -224,12 +228,34 @@ function frame(now) {
   look.x += (lookT.x - look.x) * 0.1; look.y += (lookT.y - look.y) * 0.1;
   tilt.x += (tilt.tx - tilt.x) * 0.15; tilt.y += (tilt.ty - tilt.y) * 0.15;
   const sway = reduce || tilt.on ? 0 : 1, tz = eye.z * 0.42;
-  eye.x = SW * 0.3 + look.x + tilt.x * tz + Math.sin(now / 2600) * SW * 0.05 * sway;
-  eye.y = SH * 0.3 + look.y + tilt.y * tz + Math.sin(now / 3700) * SH * 0.03 * sway;
+  const defX = SW * 0.3 + look.x + tilt.x * tz + Math.sin(now / 2600) * SW * 0.05 * sway;
+  const defY = SH * 0.3 + look.y + tilt.y * tz + Math.sin(now / 3700) * SH * 0.03 * sway, defZ = Math.max(SW, SH) * 2.6;
+  if (ht && ht.ok) {             // your real head position: 1 CSS pixel is about 0.159 mm on a phone; the scene is drawn 160 mm wide
+    const P = ht.pose, k = 160 / (Math.max(cw, ch) * 0.159);
+    camMix = Math.min(1, camMix + dt * 3);
+    eye.x = defX + (P.x * k + look.x - defX) * camMix; eye.y = defY + (P.y * k + look.y - defY) * camMix; eye.z = defZ + (Math.max(150, P.z) * k - defZ) * camMix;
+  } else { camMix = Math.max(0, camMix - dt * 2); eye.x = defX; eye.y = defY; eye.z = defZ; }
   aim(); renderer.render(scene, cam);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// ---------- front-camera head tracking ----------
+let ht = null, camMix = 0;
+const camBtn = document.getElementById('cam');
+camBtn.addEventListener('click', async () => {
+  if (ht) { ht.stop(); ht = null; camBtn.classList.remove('on'); camBtn.textContent = '鏡頭追蹤'; showHint('鏡頭追蹤已關閉'); return; }
+  if (!window.HeadTracker) { showHint('追蹤程式還在載入，請稍等再按'); return; }
+  camBtn.textContent = '開啟中…';
+  try {
+    ht = new HeadTracker(); window.__ht = ht; await ht.start();   // __ht is read by the automated tests
+    camBtn.classList.add('on'); camBtn.textContent = '關閉追蹤';
+    showHint('看着屏幕中間，手機不動，左右上下移動你的頭 · 雙擊重新定中心');
+  } catch (e) {
+    ht = null; camBtn.textContent = '鏡頭追蹤';
+    showHint(e && e.name === 'NotAllowedError' ? '沒有鏡頭權限：請在瀏覽器網址列左邊的設定裏允許「相機」' : '無法開啟前置鏡頭：' + (e && e.message || e));
+  }
+});
 
 // ---------- touch ----------
 setTimeout(() => { if (!tilt.on) document.getElementById('hint').style.opacity = 0; }, 6000);
@@ -240,7 +266,7 @@ canvas.addEventListener('pointermove', e => { if (!down) return;
   const k = SW / cw * 2.5; lookT.x = Math.max(-SW, Math.min(SW, down.lx + dx * k)); lookT.y = Math.max(-SH, Math.min(SH, down.ly - dy * k)); });
 canvas.addEventListener('pointerup', async () => { down = null; if (moved) return;
   const now = Date.now(); askTilt();
-  if (now - lastTap < 350) { lookT = { x: 0, y: 0 }; tilt.base = null; }
+  if (now - lastTap < 350) { lookT = { x: 0, y: 0 }; tilt.base = null; if (ht) ht.centre(); }
   else if (!document.fullscreenElement) { try { await document.documentElement.requestFullscreen(); } catch (e) {} }
   lastTap = now; });
 }

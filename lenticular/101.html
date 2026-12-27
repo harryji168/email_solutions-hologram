@@ -34,9 +34,13 @@
   <label>觀看距離（毫米）<input id="dist" type="range" min="150" max="600" step="10"><output id="distO"></output></label>
   <label>深度<input id="depth" type="range" min="0.1" max="1.5" step="0.05"><output id="depthO"></output></label>
   <p id="info"></p>
+  <label>膠片和像素的距離（毫米）<input id="gap" type="range" min="0.2" max="2" step="0.05"><output id="gapO"></output></label>
+  <p id="camInfo">鏡頭追蹤：前置鏡頭找到你的眼睛，頭移動時自動調整直條，減少重影。先在測試模式正對屏幕調好相位，再打開。</p>
+  <button id="camL" type="button" class="alt">打開鏡頭追蹤</button><button id="centre" type="button" class="alt">在這裏定中心</button><br>
   <button id="mode" type="button"></button><button id="swap" type="button" class="alt">交換左右眼</button><button id="close" type="button" class="alt">關閉設定</button>
   <p><a href="barrier.html" style="color:#35e0ff">打開光柵膜列印頁 →</a></p>
 </div>
+<script type="module">import { HeadTracker } from '../lib/headtrack.js'; window.HeadTracker = HeadTracker;</script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
@@ -239,7 +243,7 @@ function resize() {
   for (const t of [rtL, rtR]) t.setSize(devW, devH);
 }
 // ---------- stereo: draw the scene once per eye, then interleave the two pictures in columns ----------
-const LS = Object.assign({ ppi: 402, strip: 2, phase: 0, dist: 304, depth: 0.3, swap: false, test: true }, (() => { try { return JSON.parse(localStorage.getItem('lenti101') || '{}'); } catch (e) { return {}; } })());
+const LS = Object.assign({ ppi: 402, strip: 2, phase: 0, dist: 304, depth: 0.3, gap: 0.6, swap: false, test: true }, (() => { try { return JSON.parse(localStorage.getItem('lenti101') || '{}'); } catch (e) { return {}; } })());
 const saveLS = () => { try { localStorage.setItem('lenti101', JSON.stringify(LS)); } catch (e) {} };
 const mkRT = () => { const t = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); t.texture.encoding = THREE.sRGBEncoding; return t; };
 const rtL = mkRT(), rtR = mkRT();
@@ -257,11 +261,17 @@ const mix = new THREE.ShaderMaterial({
 const mixScene = new THREE.Scene(), mixCam = new THREE.Camera();
 mixScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mix));
 const EYE_SEP = 64;
+let ht = null;
 function drawStereo() {
-  mix.uniforms.strip.value = LS.strip; mix.uniforms.phase.value = LS.phase; mix.uniforms.swap.value = LS.swap ? 1 : 0; mix.uniforms.test.value = LS.test ? 1 : 0;
+  // with head tracking: render from your real eye positions, and slide the columns so each eye keeps seeing its own
+  // (moving your head by dx shifts what a slit shows by dx * gap / distance on the screen)
+  const P = ht && ht.ok ? ht.pose : null, pxmm = 25.4 / LS.ppi;
+  let ph = LS.phase;
+  if (P) ph = ((LS.phase + Math.round(P.x * LS.gap / Math.max(150, P.z) / pxmm)) % (2 * LS.strip) + 2 * LS.strip) % (2 * LS.strip);
+  mix.uniforms.strip.value = LS.strip; mix.uniforms.phase.value = ph; mix.uniforms.swap.value = LS.swap ? 1 : 0; mix.uniforms.test.value = LS.test ? 1 : 0;
   if (!LS.test) {
-    eye.z = LS.dist; eye.y = 0;
-    for (const [rt, sx] of [[rtL, -1], [rtR, 1]]) { eye.x = sx * EYE_SEP / 2 * LS.depth; aim(); renderer.setRenderTarget(rt); renderer.render(scene, cam); }
+    eye.z = P ? Math.max(150, P.z) : LS.dist; eye.y = P ? P.y : 0;
+    for (const [rt, sx] of [[rtL, -1], [rtR, 1]]) { eye.x = (P ? P.x : 0) + sx * EYE_SEP / 2 * LS.depth; aim(); renderer.setRenderTarget(rt); renderer.render(scene, cam); }
     renderer.setRenderTarget(null);
   }
   renderer.render(mixScene, mixCam);
@@ -288,17 +298,29 @@ function syncUI() {
   $('phase').max = 2 * LS.strip - 1; LS.phase = Math.min(LS.phase, 2 * LS.strip - 1); $('phase').value = LS.phase; $('phaseO').textContent = LS.phase;
   $('dist').value = LS.dist; $('distO').textContent = LS.dist + ' mm';
   $('depth').value = LS.depth; $('depthO').textContent = '×' + Number(LS.depth).toFixed(1);
+  $('gap').value = LS.gap; $('gapO').textContent = Number(LS.gap).toFixed(2) + ' mm';
   $('mode').textContent = LS.test ? '切換到 3D 畫面' : '切換到測試（紅／藍）';
-  const p = LS.strip * 25.4 / LS.ppi, pitch = 2 * p * LS.dist / (LS.dist + 0.6);
-  $('info').textContent = `每條 ${p.toFixed(4)} mm，光柵週期約 ${pitch.toFixed(4)} mm（以屏幕玻璃加膜厚 0.6 mm 計）。光柵膜列印頁要用同樣的「屏幕」和「每條寬度」。`;
+  const p = LS.strip * 25.4 / LS.ppi, pitch = 2 * p * LS.dist / (LS.dist + LS.gap);
+  $('info').textContent = `每條 ${p.toFixed(4)} mm，光柵週期約 ${pitch.toFixed(4)} mm（以膠片距離 ${LS.gap} mm 計）。光柵膜列印頁要用同樣的「屏幕」和「每條寬度」。`;
   saveLS();
 }
 $('ppi').onchange = () => { if ($('ppi').value !== '0') LS.ppi = +$('ppi').value; else $('ppiN').hidden = false; resize(); syncUI(); };
 $('ppiN').oninput = () => { const v = +$('ppiN').value; if (v >= 100) { LS.ppi = v; resize(); syncUI(); } };
-for (const k of ['strip', 'phase', 'dist', 'depth']) $(k).oninput = () => { LS[k] = +$(k).value; syncUI(); };
+for (const k of ['strip', 'phase', 'dist', 'depth', 'gap']) $(k).oninput = () => { LS[k] = +$(k).value; syncUI(); };
 $('mode').onclick = () => { LS.test = !LS.test; syncUI(); };
 $('swap').onclick = () => { LS.swap = !LS.swap; syncUI(); };
 $('close').onclick = () => { panel.hidden = true; };
+$('centre').onclick = () => { if (ht) ht.centre(); };
+$('camL').onclick = async () => {
+  if (ht) { ht.stop(); ht = null; $('camL').textContent = '打開鏡頭追蹤'; $('camInfo').textContent = '鏡頭追蹤已關閉'; return; }
+  if (!window.HeadTracker) { $('camInfo').textContent = '追蹤程式還在載入，請稍等再按'; return; }
+  $('camL').textContent = '開啟中…';
+  try { ht = new HeadTracker(); window.__ht = ht; await ht.start(); $("camL").textContent = '關閉鏡頭追蹤';
+    $('camInfo').textContent = '追蹤中：正對屏幕中間看 1 秒，會自動定中心。之後可以按「在這裏定中心」重新定。'; }
+  catch (e) { ht = null; $('camL').textContent = '打開鏡頭追蹤';
+    $('camInfo').textContent = e && e.name === 'NotAllowedError' ? '沒有鏡頭權限：請在網址列左邊的設定裏允許「相機」' : '無法開啟前置鏡頭：' + (e && e.message || e); }
+};
+setInterval(() => { if (ht && ht.ok && !panel.hidden) { const P = ht.pose; $('camInfo').textContent = `追蹤中：左右 ${P.x.toFixed(0)} mm · 上下 ${P.y.toFixed(0)} mm · 距離 ${P.z.toFixed(0)} mm`; } }, 500);
 syncUI();
 let lastTap = 0;
 canvas.addEventListener('pointerup', async () => {
