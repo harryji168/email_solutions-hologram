@@ -12,6 +12,11 @@
           pointer-events: none; transition: opacity .8s; text-shadow: 0 1px 4px #000; padding: 0 16px; }
   #cam { position: fixed; right: 12px; bottom: 44px; font: 600 15px system-ui, sans-serif; color: #001018; background: #35e0ff; border: 0; border-radius: 999px; padding: 10px 16px; min-height: 44px; z-index: 2; }
   #cam.on { background: #ffd47a; }
+  #fill { position: fixed; inset: 0; pointer-events: none; z-index: 1; box-shadow: inset 0 0 0 9vmin #fff, inset 0 0 6vmin 12vmin rgba(255,255,255,.85); opacity: 0; transition: opacity .4s; }
+  #fill.on { opacity: 1; }
+  #light { position: fixed; right: 12px; bottom: 156px; font: 600 15px system-ui, sans-serif; color: #fff; background: rgba(20,30,60,.85); border: 1px solid #ffe08a; border-radius: 999px; padding: 10px 16px; min-height: 44px; z-index: 2; }
+  #light.on { background: #ffe08a; color: #201800; }
+  #bg { position: fixed; right: 12px; bottom: 100px; font: 600 15px system-ui, sans-serif; color: #fff; background: rgba(20,30,60,.85); border: 1px solid #8fb4ff; border-radius: 999px; padding: 10px 16px; min-height: 44px; z-index: 2; }
   #load { position: fixed; inset: 0; display: grid; place-items: center; font-size: 16px; color: #8fd8ff; }
 </style>
 </head>
@@ -20,9 +25,12 @@
 <canvas id="c" role="img" aria-label="Taipei 101 stands on a round platform in front of a night skyline, with fireworks bursting out toward you"></canvas>
 <div id="hint">Tap to start tilt and full screen · Drag to look around · Double-tap to re-centre</div>
 <button id="cam" type="button">鏡頭追蹤</button>
+<button id="bg" type="button">背景</button>
+<button id="light" type="button">補光</button>
+<div id="fill"></div>
 <script type="module">
 // diagnostics panel shows from the start, so a problem before tracking begins is visible too
-import('../lib/headtrack.js?v=5').then(m => { window.HeadTracker = m.HeadTracker;
+import('../lib/headtrack.js?v=6').then(m => { window.HeadTracker = m.HeadTracker;
   m.showDiagnostics(() => window.__ht, () => ['按鈕：按了 ' + (window.__taps || 0) + ' 次', ...(window.__diagExtra ? window.__diagExtra() : [])]);
 }).catch(e => { window.HeadTrackerError = String(e && e.message || e);
   const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9;background:#400;color:#fff;font:13px monospace;padding:8px;border-radius:8px;max-width:80vw';
@@ -72,19 +80,37 @@ const wallTex = canvasTex(1024, 1024, (g, w, h) => {
   gr.addColorStop(0, '#1c2a4a'); gr.addColorStop(0.6, '#0c1428'); gr.addColorStop(1, '#03050b'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.5})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
 });
-const skyTex = canvasTex(1024, 768, (g, w, h) => {
-  const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#02030a'); sky.addColorStop(0.55, '#0b1030'); sky.addColorStop(1, '#2a1640');
-  g.fillStyle = sky; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.8})`; g.fillRect(Math.random() * w, Math.random() * h * 0.6, 2, 2); }
-  g.fillStyle = '#fff4d8'; g.beginPath(); g.arc(w * 0.18, h * 0.2, 30, 0, 7); g.fill(); g.fillStyle = '#0b1030'; g.beginPath(); g.arc(w * 0.18 + 12, h * 0.2 - 7, 27, 0, 7); g.fill();
-  g.fillStyle = '#120d26'; g.beginPath(); g.moveTo(0, h);
-  for (let x = 0; x <= w; x += 32) g.lineTo(x, h * 0.72 - Math.sin(x / 260) * 40 - Math.sin(x / 90) * 12); g.lineTo(w, h); g.fill();
-  for (let x = 0; x < w;) { const bw = 18 + Math.random() * 40, bh = 40 + Math.random() * 140;
-    g.fillStyle = '#080812'; g.fillRect(x, h - bh, bw, bh);
-    for (let wy = h - bh + 5; wy < h - 4; wy += 8) for (let wx = x + 3; wx < x + bw - 4; wx += 7)
-      if (Math.random() < 0.3) { g.fillStyle = Math.random() < 0.7 ? 'rgba(255,210,120,.8)' : 'rgba(140,220,255,.75)'; g.fillRect(wx, wy, 3, 4); }
-    x += bw + 3; }
-});
+// three backgrounds; a brighter one makes the skyline and the tower's shadow easy to see, so the depth shows more when you move
+const THEMES = {
+  night: { sky: ['#02030a', '#0b1030', '#2a1640'], stars: 0.8, moon: true, hill: '#120d26', bld: ['#080812', '#0d0d1c'], win: 0.3, glow: 0.55, name: '夜景' },
+  dusk:  { sky: ['#1d2b6b', '#d0607a', '#ffb36b'], stars: 0.25, moon: true, hill: '#3a2a5a', bld: ['#2a2848', '#3a3560'], win: 0.35, glow: 0.95, name: '黃昏' },
+  day:   { sky: ['#3f8fe0', '#8cc4f2', '#e3f1fb'], stars: 0, moon: false, hill: '#7a9a8a', bld: ['#5f7088', '#8193a8'], win: 0.12, glow: 1.05, name: '白天' },
+};
+function makeSky(T) {
+  return canvasTex(1024, 768, (g, w, h) => {
+    const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, T.sky[0]); sky.addColorStop(0.55, T.sky[1]); sky.addColorStop(1, T.sky[2]);
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 300 * (T.stars > 0); i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * T.stars})`; g.fillRect(Math.random() * w, Math.random() * h * 0.6, 2, 2); }
+    if (T.moon) { g.fillStyle = '#fff4d8'; g.beginPath(); g.arc(w * 0.18, h * 0.2, 30, 0, 7); g.fill(); g.fillStyle = T.sky[0]; g.beginPath(); g.arc(w * 0.18 + 12, h * 0.2 - 7, 27, 0, 7); g.fill(); }
+    else { g.fillStyle = 'rgba(255,255,240,.9)'; g.beginPath(); g.arc(w * 0.18, h * 0.2, 34, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.85)'; for (const [cx, cy, r] of [[600, 120, 40], [650, 110, 52], [705, 125, 38], [300, 250, 30], [340, 240, 42], [380, 255, 28]]) { g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill(); } }
+    g.fillStyle = T.hill; g.beginPath(); g.moveTo(0, h);
+    for (let x = 0; x <= w; x += 32) g.lineTo(x, h * 0.72 - Math.sin(x / 260) * 40 - Math.sin(x / 90) * 12); g.lineTo(w, h); g.fill();
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // same skyline in every theme
+    for (let x = 0; x < w;) { const bw = 18 + rnd() * 40, bh = 40 + rnd() * 140;
+      g.fillStyle = T.bld[rnd() < 0.5 ? 0 : 1]; g.fillRect(x, h - bh, bw, bh);
+      for (let wy = h - bh + 5; wy < h - 4; wy += 8) for (let wx = x + 3; wx < x + bw - 4; wx += 7)
+        if (rnd() < T.win) { g.fillStyle = rnd() < 0.7 ? 'rgba(255,210,120,.8)' : 'rgba(140,220,255,.75)'; g.fillRect(wx, wy, 3, 4); }
+      x += bw + 3; }
+  });
+}
+let theme = localStorage.getItem('pop101bg') || 'dusk'; if (!THEMES[theme]) theme = 'dusk';
+let skyTex = makeSky(THEMES[theme]), wallMat = null;
+function setTheme(t) {
+  theme = t; localStorage.setItem('pop101bg', t); skyTex.dispose(); skyTex = makeSky(THEMES[t]);
+  if (wallMat) { wallMat.map = wallMat.emissiveMap = skyTex; wallMat.emissiveIntensity = THEMES[t].glow; wallMat.needsUpdate = true; }
+  const bb = document.getElementById('bg'); if (bb) bb.textContent = '背景：' + THEMES[t].name;
+}
 
 // ---------- room: wall, protruding box, ledge ----------
 const world = new THREE.Group(); scene.add(world);
@@ -97,7 +123,8 @@ function buildRoom() {
   const iw = Math.min(SW * 0.6, SH * 0.5 * 1.3), ih = iw / 1.3, cy = SH * 0.06;
   F = { iw, ih, FB: 0, cy, bottom: cy - ih / 2 - SH * 0.08, top: cy + ih / 2 };
   // the whole screen is the night skyline; the tower stands in front of it
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(SW, SH), new THREE.MeshStandardMaterial({ map: skyTex, roughness: 0.95, envMapIntensity: 0.1, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.55 }));
+  wallMat = new THREE.MeshStandardMaterial({ map: skyTex, roughness: 0.95, envMapIntensity: 0.1, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: THEMES[theme].glow });
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(SW, SH), wallMat);
   wall.receiveShadow = true; world.add(wall);
   // a small round platform under the tower
   const R = F.iw * 0.24;
@@ -270,6 +297,20 @@ const camTap = async (ev) => {
   }
 };
 camBtn.addEventListener('pointerup', camTap); camBtn.addEventListener('click', camTap);
+
+document.getElementById('bg').addEventListener('click', () => { const k = Object.keys(THEMES); setTheme(k[(k.indexOf(theme) + 1) % k.length]); });
+document.getElementById('bg').textContent = '背景：' + THEMES[theme].name;
+
+// the front camera has no flash, so the screen itself lights your face: a white frame round the edges
+const fillEl = document.getElementById('fill'), lightBtn = document.getElementById('light');
+let darkSince = 0, autoLit = false;
+function setFill(on) { fillEl.classList.toggle('on', on); lightBtn.classList.toggle('on', on); lightBtn.textContent = on ? '關閉補光' : '補光'; }
+lightBtn.addEventListener('click', () => { autoLit = true; setFill(!fillEl.classList.contains('on')); });
+setInterval(() => {               // turn the light on by itself once, when the camera has been too dark for 1.5 s
+  if (!ht || autoLit || ht.brightness < 0) { darkSince = 0; return; }
+  if (ht.brightness < 15) { darkSince = darkSince || performance.now(); if (performance.now() - darkSince > 1500) { autoLit = true; setFill(true); showHint('太暗了，已開補光：把屏幕亮度調到最高，臉靠近一點'); } }
+  else darkSince = 0;
+}, 300);
 
 // ---------- touch ----------
 setTimeout(() => { if (!tilt.on) document.getElementById('hint').style.opacity = 0; }, 6000);
